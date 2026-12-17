@@ -34,7 +34,7 @@ python3 -m jupyterlab Commander4.ipynb
 
 The notebook loads Commander4, `cfg`, `runcmd`, Markdown rendering, and triple quotes automatically. Run cells in order with **Shift+Enter**. Reinstall the kernel after changing dependencies; restart it after changing the module. Restarting clears variables and session handles.
 
-For GHC 9.14, IHaskell's `ghc-parser` must pass `supportedLanguagesAndExtensions (platformArchOS (targetPlatform flags))` to `getOptions`, rather than `[]`. The local build includes this fix. On this Apple Silicon setup, it also uses `objTarget = const interpreterBackend` in `IHaskell.Eval.Evaluate` to load source modules as bytecode; native loading caused intermittent startup crashes.
+For GHC 9.14, IHaskell's `ghc-parser` must pass `supportedLanguagesAndExtensions (platformArchOS (targetPlatform flags))` to `getOptions`, rather than `[]`. The local build includes this fix. On this Apple Silicon setup, the tested kernel uses native module loading with `+RTS -N1 -xn -A32m -RTS` (the nonmoving collector). Bytecode loading and the default collector produced intermittent crashes during notebook runs.
 
 Notebook inputs live in `notebook.toml`. Edit its multiline strings, save, then rerun `brief <- notebookPrompt "brief"` (or the setup cell). Each lookup reads the current file; no kernel restart or model call is needed. Add more named strings as needed.
 
@@ -51,6 +51,7 @@ Use `runcmd command input`. Each result is `Output a`: `value` gets the typed pa
 | `judge rub` | `Assessment` | Inspect and score the subject |
 | `cherrypicker context` | `Selection` | Select exact excerpts and coordinates |
 | `format "markdown"` | `Formatted` | Change presentation, preserve content |
+| `jeffAs @YourType` | `YourType` | Derive schema, validate JSON, and decode the typed result |
 | `jeff jsonSchema` | `Json` | Generate and locally validate structured JSON |
 | `jsonify` | `Json` | Infer JSON structure from text |
 | `load path` | `LoadedFile` | Read UTF-8 locally; pass `""` as input |
@@ -98,10 +99,28 @@ total = sum(row scores) / N
 
 ## JSON Schema validation
 
-Infer a schema from a record with a `ToJSON` instance: `inferred <- either fail pure (schemaFromExample example)`, then `runcmd (jeff inferred) input`. This is local and needs no model or new dependency. All observed fields are required; extra fields are rejected. Numbers infer `number`. Empty arrays, `null`, and differing array item shapes require an explicit schema. A sample cannot reveal optional fields, integer restrictions, or unseen constructors; keep `decodeOutput` for validation against your Haskell type.
+Derive from records using the existing `jsonschema` dependency:
 
-To use the same schema with the CLI, save `encodeJSON inferred` to a file and pass its path to `codex exec --output-schema`.
+```haskell
+:set -XDeriveGeneric -XDeriveAnyClass -XTypeApplications
+import GHC.Generics (Generic)
+import qualified Data.Aeson as A
 
+data Action = Action { label :: String, isDemo :: Bool }
+  deriving (Show, Generic, A.FromJSON, ToJSONSchema)
+data WebsiteBrief = WebsiteBrief { primaryAction :: Maybe Action, actions :: [Action] }
+  deriving (Show, Generic, A.FromJSON, ToJSONSchema)
+
+briefSchema <- either fail pure (schemaFor @WebsiteBrief) -- local
+brief <- runcmd (jeffAs @WebsiteBrief) input
+value brief :: WebsiteBrief
+```
+
+No sample is needed. Nested records, `Maybe`, lists, integers, and `Scientific` work; every field is required, with `Nothing` encoded as `null`. Empty lists keep their element schema. `jeffAs` checks both the schema and `FromJSON`, retaining history and composition. Nested references and the library's larger-record product trees are normalized locally. Save `encodeJSON briefSchema` to pass the schema file to `codex exec --output-schema`.
+
+Use default Aeson record encoding. Custom encodings and sum types need matching `ToJSONSchema` instances; recursive generic types are unsupported. The root must resolve to an object. Finite derived schemas are limited to 64 traversal levels. `schemaFor` reports schema errors as `Left`; `jeffAs` rejects them before calling Codex.
+
+`schemaFromExample example` remains available for `ToJSON` samples, but cannot infer optionality, integer restrictions, empty arrays, or unseen alternatives. Manual `jeff schema` returns `Json`; `decodeOutput` can then decode it into your own type.
 
 `jeff` checks schemas before calling Codex and validates responses locally, including after trim retries. Bad schemas raise `ConfigurationError`; bad responses raise `InvalidResult` with a path such as `#/users/0/name`. There are no automatic schema-repair calls.
 
@@ -141,4 +160,4 @@ Examples live in `examples/`, generated files in `results/` (local only; ignored
 python3 scripts/test.py
 ```
 
-254 passing assertions, including parameterized cases and compiler rejection checks; both Haskell examples compile. The notebook examples were checked separately with mock responses. No real model calls are needed for tests.
+276 passing assertions, including parameterized cases and compiler rejection checks; both Haskell examples compile. Notebook checks use mock responses. No real model calls are needed for tests.

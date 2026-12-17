@@ -31,6 +31,7 @@ invalid = {
     'CriterionUpdate': 'forge :: Criterion -> Criterion\nforge x = x { question = "" }',
     'SelectionUpdate': 'forge :: Selection -> Selection\nforge x = x { excerpts = [] }',
     'ResultType': 'wrong :: Config -> IO (Output Rubric)\nwrong cfg = run cfg answer "yes?"',
+    'JeffResultType': 'wrong :: Config -> IO (Output Bool)\nwrong cfg = run cfg (jeffAs :: Command Integer) "extract"',
 }
 for name, code in invalid.items():
     source = build / ('Invalid' + name + '.hs')

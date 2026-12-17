@@ -3,6 +3,8 @@
 {-# LANGUAGE TypeSynonymInstances #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE GADTs #-}
+{-# LANGUAGE AllowAmbiguousTypes #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- | A prompt DSL over @codex exec@. Load with @ghci Commander4.hs@.
 -- Uses aeson, toml-reader and typed-process. See README.md for setup.
@@ -14,8 +16,8 @@ module Commander4
   , Reply, replyText, Shortened, shortenedText, wordLimit, wordCount, Formatted, formattedText, formatName, Assessment, judgment, totalScore
   , Selection, excerpts, Excerpt, start, end, excerptText, Position, rowNumber, wordNumber, LoadedFile, loadedPath, loadedContent, FileWrite, writtenPath, writeMode, writtenBytes, WriteMode(..)
   , Completion(..), CheckOutcome(..), Check, checkName, checkOutcome, checkEvidence, ActionReport, actionStatus, actionSummary, actionChanges, actionChecks, actionBlockers, ProgramReport, programStatus, programSummary, artifacts, runInstructions, programChecks, programBlockers, Artifact, artifactPath, artifactLanguage
-  , Json(..), Scientific, parseJSON, encodeJSON, decodeOutput, schemaFromExample
-  , call, answer, trim, rubric, judge, cherrypicker, format, jeff, jsonify
+  , Json(..), Scientific, parseJSON, encodeJSON, decodeOutput, schemaFromExample, schemaFor, ToJSONSchema(..)
+  , call, answer, trim, rubric, judge, cherrypicker, format, jeff, jeffAs, jsonify
   , session, resume, Session, sessionId
   , Rubric, criteria, Criterion, criterion, question, importance, Importance(..), Confidence(..)
   , Judgment, judgments, JudgedCriterion, judgedCriterion, verdict, confidence, score, resultMarkdown, rescore
@@ -34,6 +36,8 @@ import Data.Char (isAlphaNum, isSpace, toLower)
 import Data.List (intercalate, isInfixOf, isPrefixOf, stripPrefix, nub, group)
 import qualified Data.Map.Strict as M
 import Data.Maybe (fromMaybe)
+import Data.Proxy (Proxy(..))
+import Data.Typeable (Typeable, typeRep)
 import Data.IORef
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
@@ -53,6 +57,7 @@ import qualified Data.Aeson.Key as K
 import qualified Data.Aeson.KeyMap as KM
 import Data.Foldable (toList)
 import qualified Data.JSON.JSONSchema as JS
+import Data.JSON.JSONSchema (ToJSONSchema(..))
 import Data.Scientific (Scientific, scientific, toBoundedInteger)
 import Data.Aeson.Decoding.Text (textToTokens)
 import Data.Aeson.Decoding.Tokens
@@ -170,6 +175,7 @@ data Command a where
   Pick :: Result -> Command Selection
   FormatAs :: String -> Command Formatted
   Jeff :: Result -> Command Json
+  JeffAs :: (A.FromJSON a, Typeable a) => Result -> Command a
   Jsonify :: Command Json
   Act :: Command ActionReport
   Make :: Command ProgramReport
@@ -209,6 +215,8 @@ format :: String -> Command Formatted
 format = FormatAs
 jeff :: Prompt a => a -> Command Json
 jeff = Jeff . toResult
+jeffAs :: forall a. (ToJSONSchema a, A.FromJSON a, Typeable a) => Command a
+jeffAs = either Invalid (JeffAs . toResult) (schemaFor @a)
 jsonify :: Command Json
 jsonify = Jsonify
 act :: Command ActionReport
@@ -243,7 +251,7 @@ leaves c = [SomeCommand c]
 name :: Command a -> String
 name c = case c of
   Call -> "call"; Answer -> "answer"; Trim _ -> "trim"; Rubric _ -> "rubric"
-  Judge _ -> "judge"; Pick _ -> "cherrypicker"; FormatAs _ -> "format"; Jeff _ -> "jeff"
+  Judge _ -> "judge"; Pick _ -> "cherrypicker"; FormatAs _ -> "format"; Jeff _ -> "jeff"; JeffAs _ -> "jeff"
   Jsonify -> "jsonify"; Act -> "act"; Make -> "make"; Resume _ -> "resume"
   Edit a _ -> if a then "append" else "update"
   Editing a _ _ _ -> if a then "append" else "update"
@@ -258,6 +266,7 @@ parameters c input = ("input",text input) : case c of
   Pick context -> [("context",text context),("filter",text input),("indexed_context",indexed (text context))]
   FormatAs target -> [("format",target)]
   Jeff s -> [("schema",text s),("content",text input)]
+  JeffAs s -> [("schema",text s),("content",text input)]
   Editing _ path _ old -> [("path",path),("existing",old),("instruction",text input)]
   _ -> []
   where indexed s = unlines [show row ++ ": " ++ unwords ["[" ++ show col ++ "]" ++ word | (col,word) <- zip [1::Int ..] (words line)] | (row,line) <- zip [1::Int ..] (lines s)]
@@ -269,6 +278,7 @@ schema c = case c of
   Judge r -> pure (Just (criteriaSchema (length (criteria (value r))) True))
   Pick _ -> pure (Just selectionSchema)
   Jeff s -> checkedSchema (text s) >> pure (Just (text s))
+  JeffAs s -> schema (Jeff s)
   Act -> pure (Just (encodeJSON (objectSchema (reportFields ++ [("changes",arraySchema stringSchema)]))))
   Make -> pure (Just (encodeJSON (objectSchema (reportFields ++ [("artifacts",arraySchema (objectSchema [("path",stringSchema),("language",stringSchema)])),("run",arraySchema stringSchema)]))))
   Together a b -> mergeSchemas <$> schema a <*> schema b >>= id
@@ -288,6 +298,7 @@ validate c r = case c of
   Pick context -> readSelection (text context) r
   FormatAs target -> if all isSpace target then Left "format requires a target format" else Right (Formatted (text r) target)
   Jeff s -> validateSchemaValue (text s) (text r)
+  JeffAs s -> validate (Jeff s) r >> A.eitherDecodeStrict' (TE.encodeUtf8 (T.pack (text r)))
   Jsonify -> parseJSON (text r)
   Act -> readAction r
   Make -> readProgram r
@@ -445,14 +456,18 @@ info cfg@(Config _ _ source) command = Output (Formatted body "markdown") (toRes
     body = "# Commander4 command info\n\nPure inspection; no model call.\n\n" ++ concatMap describe (leaves command) ++
       either (const "") (fenced "text") (prompt cfg command "{{input}}") ++
       concat ["### " ++ key ++ " implementation\n\n" ++ fenced "haskell" (sourceDefinition key source) | key <- ["prompt","schema","validate","run"]]
-    describe (SomeCommand c) = "## " ++ name c ++ "\n\n" ++ fenced "haskell" (commandType c) ++
+    describe (SomeCommand c) = "## " ++ publicName c ++ "\n\n" ++ fenced "haskell" (commandType c) ++
       concat ["### " ++ key ++ "\n\n" ++ fenced "text" t | key <- ["prompt","combine_prompt","retry_prompt"], Right t <- [template cfg (name c) key]] ++
-      "### Code\n\n" ++ fenced "haskell" (sourceDefinition (name c) source)
-    commandType :: Command b -> String
+      "### Code\n\n" ++ fenced "haskell" (sourceDefinition (publicName c) source)
+    publicName :: Command b -> String
+    publicName (JeffAs _) = "jeffAs"
+    publicName c = name c
+    commandType :: forall b. Command b -> String
     commandType c = "run cfg command input :: IO (Output " ++ case c of
       Call -> "Reply)"; Resume _ -> "Reply)"; Answer -> "(Maybe Bool))"; Trim _ -> "Shortened)"
       Rubric _ -> "Rubric)"; Judge _ -> "Assessment)"; Pick _ -> "Selection)"; FormatAs _ -> "Formatted)"
       Jeff _ -> "Json)"; Jsonify -> "Json)"; Act -> "ActionReport)"; Make -> "ProgramReport)"
+      JeffAs _ -> show (typeRep (Proxy @b)) ++ ")"
       Load _ -> "LoadedFile)"; Instruction _ -> "Result)"; Invalid _ -> "a)"; _ -> "FileWrite)"
 
 joinText :: (Prompt a, Prompt b) => a -> b -> Result
@@ -678,6 +693,85 @@ objectSchema properties = JObject [("type",JString "object"),("properties",JObje
 stringSchema :: Json
 stringSchema = JObject [("type",JString "string")]
 
+-- The pinned jsonschema library has no Scientific instance.
+instance ToJSONSchema Scientific where
+  toJSONSchema _ = A.object [(K.fromString "type",A.String (T.pack "number"))]
+
+-- | Derive from a type, repair the library's nested definition scopes, and
+-- preflight the resulting object schema before constructing a model command.
+-- Default Aeson record encoding is supported; custom encodings need matching
+-- ToJSONSchema instances. Recursive generic derivation is not supported.
+schemaFor :: forall a. ToJSONSchema a => Either String Json
+schemaFor = do
+  normalized <- normalizeDerivedSchema (toJSONSchema (Proxy @a))
+  require (case normalized of A.Object fields -> KM.lookup (K.fromString "type") fields == Just (A.String (T.pack "object")); _ -> False)
+    "schemaFor requires an object at the root; wrap scalar or sum types in a record"
+  let source = T.unpack (TE.decodeUtf8 (BL.toStrict (A.encode normalized)))
+  _ <- checkedSchema source
+  parseJSON source
+
+-- Inline references in their defining scope, not in a shared name registry:
+-- nested records (including names repeated in different scopes) stay distinct.
+-- Only schema positions are traversed; examples/defaults/enum values are data.
+normalizeDerivedSchema :: A.Value -> Either String A.Value
+normalizeDerivedSchema document = node (0::Int) [document] document
+  where
+    node depth scopes value = do
+      require (depth < 64) "Derived schema is recursive or exceeds 64 levels; supply an explicit schema to jeff"
+      case value of
+        A.Object original -> do
+          let fields = repairRecord original
+              entries = [(K.toString k,v) | (k,v) <- KM.toList fields]
+              definitions k = k `elem` ["$defs","definitions"]
+              local = if any (definitions . fst) entries then value:scopes else scopes
+              annotations k = k `elem` words "$schema title description $comment default examples deprecated readOnly writeOnly"
+              descend = node (depth+1) local
+              entry (k,v)
+                | k `elem` words "properties dependentSchemas" = case v of
+                    A.Object children -> (,) (K.fromString k) . A.Object <$> traverse descend children
+                    _ -> Left ("Derived " ++ k ++ " must be a table of schemas")
+                | k `elem` words "allOf anyOf oneOf prefixItems" = case v of
+                    A.Array children -> (,) (K.fromString k) . A.Array <$> traverse descend children
+                    _ -> Left ("Derived " ++ k ++ " must be an array of schemas")
+                | k `elem` words "items additionalProperties propertyNames contains not if then else" = (,) (K.fromString k) <$> descend v
+                | otherwise = Right (K.fromString k,v)
+          mapM_ (\(_,v) -> require (case v of A.Object _ -> True; _ -> False) "Derived definitions must be an object")
+            (filter (definitions . fst) entries)
+          case KM.lookup (K.fromString "$ref") fields of
+            Just (A.String ref) -> do
+              require (all (\(k,_) -> k == "$ref" || definitions k || annotations k) entries)
+                "Put constraints beside a derived $ref in allOf instead"
+              (scope,target) <- resolveReference local (T.unpack ref)
+              resolved <- node (depth+1) scope target
+              let notes = KM.fromList [(K.fromString k,v) | (k,v) <- entries, annotations k]
+              pure (case resolved of A.Object body -> A.Object (KM.union notes body); _ -> resolved)
+            Just _ -> Left "Derived $ref must be a string"
+            Nothing -> A.Object . KM.fromList <$> traverse entry (filter (not . definitions . fst) entries)
+        _ -> Right value
+    resolveReference [] ref = Left ("Unresolved derived reference: " ++ ref)
+    resolveReference scopes@(root:rest) ref = case schemaReference root ref of
+      Right target -> Right (scopes,target)
+      Left _ -> resolveReference rest ref
+    -- jsonschema-0.3.0.1 only flattens the right side of Generic products.
+    -- Recognize its malformed record-properties tree, preserving real arrays.
+    repairRecord fields = fromMaybe fields $ do
+      A.Object product <- KM.lookup (K.fromString "properties") fields
+      A.String kind <- KM.lookup (K.fromString "type") product
+      if kind /= T.pack "array" then Nothing else do
+        properties <- recordFields product
+        pure (KM.insert (K.fromString "properties") (A.Object properties)
+          (KM.insert (K.fromString "required") (A.toJSON (map K.toString (KM.keys properties))) fields))
+    recordFields fields = case (KM.lookup (K.fromString "type") fields, KM.size fields) of
+      (Just (A.String kind),2) | kind == T.pack "object" -> do
+        A.Object properties <- KM.lookup (K.fromString "properties") fields
+        pure properties
+      (Just (A.String kind),3) | kind == T.pack "array" -> do
+        A.Bool False <- KM.lookup (K.fromString "items") fields
+        A.Array children <- KM.lookup (K.fromString "prefixItems") fields
+        parts <- traverse (\v -> case v of A.Object child -> recordFields child; _ -> Nothing) children
+        pure (foldr KM.union KM.empty parts)
+      _ -> Nothing
+
 -- | Infer an object schema from its JSON representation, without a model call.
 -- All observed fields are required. This does not derive a Haskell type's schema:
 -- optionality, integer restrictions and unseen constructors need an explicit schema.
@@ -896,7 +990,7 @@ readArtifact row = Artifact <$> nonemptyField "path" row <*> nonemptyField "lang
 
 contextOrigins :: Command a -> [Origin]
 contextOrigins c = case c of
-  Judge r -> origin r; Pick r -> origin r; Jeff r -> origin r; Instruction r -> origin r
+  Judge r -> origin r; Pick r -> origin r; Jeff r -> origin r; JeffAs r -> origin r; Instruction r -> origin r
   Editing _ path exists old -> [Origin (if exists then "load" else "load-missing") path old [] Nothing Nothing []]
   _ -> []
 

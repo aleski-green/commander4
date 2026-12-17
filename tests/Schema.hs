@@ -1,5 +1,12 @@
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DeriveAnyClass #-}
+{-# LANGUAGE TypeApplications #-}
 import Commander4
+import qualified Data.Aeson as A
+import qualified Data.Aeson.Key as K
+import qualified Data.ByteString.Lazy.Char8 as B
+import GHC.Generics (Generic)
 import Control.Exception (try)
 import Control.Monad (unless, forM_, void)
 import Data.Either (isLeft, isRight)
@@ -10,6 +17,28 @@ import System.Environment
 
 check label ok = unless ok (error label) >> putStrLn ("PASS: " ++ label)
 valid s x = isRight (validate (jeff s) (toResult x))
+
+data Link = Link { title :: String, enabled :: Bool }
+  deriving (Eq, Show, Generic, A.ToJSON, A.FromJSON, ToJSONSchema)
+data Brief = Brief { primary :: Maybe Link, links :: [Link], count :: Integer, amount :: Scientific }
+  deriving (Eq, Show, Generic, A.ToJSON, A.FromJSON, ToJSONSchema)
+data Positive = Positive { positive :: Integer }
+  deriving (Eq, Show, Generic, ToJSONSchema)
+instance A.FromJSON Positive where
+  parseJSON = A.withObject "Positive" $ \o -> do
+    n <- o A..: K.fromString "positive"
+    if n > 0 then pure (Positive n) else fail "Must be positive"
+data Scoped = Scoped deriving (Show, Generic, A.FromJSON)
+instance ToJSONSchema Scoped where
+  toJSONSchema _ = schemaValue "{\"type\":\"object\",\"properties\":{\"a\":{\"$defs\":{\"Item\":{\"type\":\"string\"}},\"$ref\":\"#/$defs/Item\"},\"b\":{\"$defs\":{\"Item\":{\"type\":\"boolean\"}},\"$ref\":\"#/$defs/Item\"}},\"default\":{\"$ref\":\"literal data\"}}"
+data Broken = Broken deriving (Show, Generic, A.FromJSON)
+instance ToJSONSchema Broken where
+  toJSONSchema _ = schemaValue "{\"type\":\"object\",\"properties\":{\"x\":{\"$ref\":\"#/missing\"}}}"
+data Cycle = Cycle
+instance ToJSONSchema Cycle where
+  toJSONSchema _ = schemaValue "{\"type\":\"object\",\"properties\":{\"next\":{\"$ref\":\"#\"}}}"
+schemaValue = either error id . A.eitherDecode . B.pack
+jsonText = B.unpack . A.encode
 
 main = do
   let object = "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"],\"additionalProperties\":false}"
@@ -113,4 +142,55 @@ main = do
   setEnv "SIMPLE_MODE" "schema-trim"
   corrected <- try (run cfg (jeff object <+> trim 3) "shorten") :: IO (Either CommanderError (Output Json))
   check "trim correction is schema validated" (case corrected of Left (InvalidResult _) -> True; _ -> False)
+  typeSchemas cfg logs dir
   putStrLn "ALL_SCHEMA_CHECKS_OK"
+
+typeSchemas cfg logs dir = do
+  spec <- either fail pure (schemaFor @Brief)
+  let absent = Brief Nothing [] 900021124124121213 (scientific 123456789012345678901 (-21))
+      present = Brief (Just (Link "Demo" True)) [Link "Pricing" False] 2 0.75
+      accepts = valid spec
+  check "type schema resolves nested refs" (not ("\"$ref\"" `isInfixOf` encodeJSON spec))
+  check "type schema handles Nothing and empty list" (validate (jeffAs @Brief) (toResult (jsonText absent)) == Right absent)
+  check "type schema handles Just and populated list" (validate (jeffAs @Brief) (toResult (jsonText present)) == Right present)
+  forM_ [ ("missing nullable field", "{\"links\":[],\"count\":1,\"amount\":1}")
+        , ("wrong nested bool", "{\"primary\":{\"title\":\"Demo\",\"enabled\":1},\"links\":[],\"count\":1,\"amount\":1}")
+        , ("wrong list item", "{\"primary\":null,\"links\":[false],\"count\":1,\"amount\":1}")
+        , ("fractional integer", "{\"primary\":null,\"links\":[],\"count\":1.5,\"amount\":1}")
+        , ("additional field", "{\"primary\":null,\"links\":[],\"count\":1,\"amount\":1,\"extra\":1}")
+        ] $ \(label,raw) -> check ("type schema rejects " ++ label) (not (accepts (raw :: String)))
+  scoped <- either fail pure (schemaFor @Scoped)
+  check "nested definition names stay scoped" (valid scoped ("{\"a\":\"x\",\"b\":true}" :: String) && not (valid scoped ("{\"a\":true,\"b\":\"x\"}" :: String)))
+  check "schema annotation data is preserved" ("literal data" `isInfixOf` encodeJSON scoped)
+  check "scalar root rejected" (isLeft (schemaFor @String))
+  check "unresolved reference rejected" (isLeft (schemaFor @Broken))
+  check "finite recursive reference rejected" (isLeft (schemaFor @Cycle))
+  check "typed decoder adds domain validation" (isLeft (validate (jeffAs @Positive) (toResult ("{\"positive\":0}" :: String))))
+  check "typed decoder validates right component" (isLeft (validate (call <+> jeffAs @Positive) (toResult ("{\"positive\":0}" :: String))))
+  check "info reports concrete output type" ("Output Brief" `isInfixOf` text (info cfg (jeffAs @Brief)))
+  setEnv "SIMPLE_MODE" "schema"
+  before <- logs
+  invalid <- try (run cfg (jeffAs @Broken) ("x" :: String)) :: IO (Either CommanderError (Output Broken))
+  after <- logs
+  check "derived schema fails before subprocess" (isLeft invalid && before == after)
+  setEnv "SCHEMA_RESPONSE" (jsonText absent)
+  chat <- session
+  result <- run cfg (inSession chat (jeffAs @Brief <+> trim 100 <+> format "markdown")) ("extract" :: String)
+  afterTyped <- logs
+  check "typed composed call returns exact Haskell payload" (value result == absent && length afterTyped == length after + 1)
+  result2 <- run cfg (inSession chat (jeffAs @Brief)) result
+  check "typed call resumes with history" (value result2 == absent && "resume" `isInfixOf` show (origin result2))
+  setEnv "SIMPLE_MODE" "typed-trim"
+  trimChat <- session
+  beforeTrim <- logs
+  shortened <- run cfg (inSession trimChat (jeffAs @Link <+> trim 3)) ("extract" :: String)
+  afterTrim <- logs
+  check "typed trim retries in same session and decodes final value" (value shortened == Link "Demo" True && length afterTrim == length beforeTrim + 2 && "resume" `isInfixOf` last afterTrim)
+  setEnv "SIMPLE_MODE" "schema"
+  setEnv "SCHEMA_RESPONSE" "{\"positive\":0}"
+  let path = dir ++ "/typed-protected.txt"
+  writeFile path "unchanged"
+  rejected <- try (void (run cfg (inSession chat (jeffAs @Positive <+> update path)) ("change" :: String))) :: IO (Either CommanderError ())
+  contents <- readFile path
+  sid <- sessionId chat
+  check "typed decoding failure keeps session and prevents edits" (sid /= Nothing && contents == "unchanged" && case rejected of Left (InvalidResult _) -> True; _ -> False)

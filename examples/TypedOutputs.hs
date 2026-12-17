@@ -1,19 +1,14 @@
+{-# LANGUAGE DeriveGeneric, DeriveAnyClass, TypeApplications #-}
 module Main where
 
 import Commander4
 import Control.Exception (try)
 import Data.Scientific (scientific)
+import qualified Data.Aeson as A
+import GHC.Generics (Generic)
 
-newtype Project = Project { projectName :: String } deriving (Eq, Show)
-
-decodeProject :: Json -> Either String Project
-decodeProject (JObject fields) = case lookup "name" fields of
-  Just (JString name) | not (null name) -> Right (Project name)
-  _ -> Left "Expected a nonempty project name"
-decodeProject _ = Left "Expected a JSON object"
-
-projectSchema :: String
-projectSchema = "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"],\"additionalProperties\":false}"
+data Project = Project { projectName :: String, homepage :: Maybe String, features :: [String] }
+  deriving (Eq, Show, Generic, A.FromJSON, ToJSONSchema)
 
 main :: IO ()
 main = do
@@ -42,9 +37,9 @@ workflow = do
       rating = totalScore (value assessment)
   print rating
   mapM_ (print . verdict) (judgments (judgment (value assessment)))
-  raw <- runcmd (jeff projectSchema) "Project name: Reading Tracker"
-  case decodeOutput decodeProject raw of
-    Left err -> putStrLn ("Invalid project: " ++ err)
-    Right project -> print (projectName (value project))
+  projectSchema <- either fail pure (schemaFor @Project)
+  putStrLn (encodeJSON projectSchema)
+  project <- runcmd (jeffAs @Project) "Project name: Reading Tracker. Homepage unknown; no features specified."
+  print (projectName (value project), homepage (value project), features (value project))
   receipt <- runcmd (export "results/typed-assessment.json") assessment
   print (writtenPath (value receipt), writtenBytes (value receipt))

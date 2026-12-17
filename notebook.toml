@@ -14,7 +14,7 @@ Inspect the website below. Use web search if needed. Describe its offering, audi
 '''
 
 website_brief = '''
-Describe the observed website using the schema. Fill offering, primaryAction, and url from the pages. isDemo means the observed action invites booking a demo. If the required facts are unavailable, explain what is missing instead of inventing them.
+Describe the observed website using the schema. Fill offering, primaryAction, otherActions, and url from the pages. Use null when no primary action is observed and [] when no other actions are observed. isDemo means the observed action invites booking a demo. If the required facts are unavailable, explain what is missing instead of inventing them.
 '''
 
 website_study = '''
