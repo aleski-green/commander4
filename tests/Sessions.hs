@@ -68,5 +68,17 @@ main = do
   check "structured combined session validates and renders" (length(criteria(value typedResult))==2 && "| criteria |" `isInfixOf` resultMarkdown typedResult)
   mode "normal"
   _ <- resume chat "Next message has no temporary schema"
+  webChat <- session
+  mode "website-text"
+  page <- resume webChat "Open the website and extract its visible text."
+  fetchedSession <- sessionId webChat
+  pick <- resume webChat <+> cherrypicker page
+  mode "website-pick"
+  evid <- pick (toResult "Evidence of teamwork or workflow automation")
+  pickedSession <- sessionId webChat
+  check "website fetch and selection share one session" (fetchedSession /= Nothing && fetchedSession == pickedSession)
+  check "website excerpts are exact and typed" (excerpts (value evid) == [Excerpt (Position 2 1) (Position 2 3) "Automate team workflows."])
+  let invocations = [head [arguments o | o <- concatMap flatten (origin r), operation o `elem` ["resume","combine"]] | r <- [toResult page,toResult evid]]
+  check "web lookup available in both turns" (all (elem "web_search=\"live\"") invocations)
   void(info brief)
  putStrLn "SESSION_COMPOSE_OK"

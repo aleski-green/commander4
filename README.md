@@ -73,6 +73,28 @@ Removed: `proposer`, `critic`, `formalizator`, `detective`, `reason`, `search`,
 those tasks. Read schemas with `schema <- load "schema.json"`, then
 `jeff schema input`.
 
+## Website text and excerpts
+
+Web search is enabled for model calls in `[defaults].args`. The task decides
+whether it is needed; formatting, trimming, and exact context selection do not
+need new sources. `load` remains a local file read.
+
+```haskell
+let website = "https://sapiens4.ai/"
+webChat <- session
+page <- resume webChat ("Open " ++ website ++ ". Find evidence of teamwork or workflow automation; use web search if needed. Return brief exact quotes with source URLs, at most 25 quoted words per source.")
+pick <- resume webChat <+> cherrypicker page
+evid <- pick (toResult "Evidence of teamwork or workflow automation")
+evid
+```
+
+These are two model calls in the **same session**. `page` contains short retrieved excerpts with URLs;
+a string such as `"extract text from https://…"` is only an instruction until
+sent to the model. Cherrypicker returns exact excerpts from the supplied text,
+with locally validated coordinates. It does not fetch a URL by itself.
+`evid` renders as a table without another call. New sessions pick up changed
+defaults; rebuild combined commands after changing their settings.
+
 ## Rubrics and scores
 
 ```haskell

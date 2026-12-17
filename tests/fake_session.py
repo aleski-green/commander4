@@ -15,7 +15,9 @@ else:
     previous.setdefault('sessions',[]).append(sid)
 state.write_text(json.dumps(previous))
 rows=[{'criteria':'Safety','question':'Does it protect data?','importance':'crucial'}, {'criteria':'Speed','question':'Does it respond quickly?','importance':'med'}]
-if mode=='answer-true': value={'answer':True}
+if mode=='website-text': value='Product\nAutomate team workflows.\n'
+elif mode=='website-pick': value={'excerpts':[{'start':{'row':2,'word':1},'end':{'row':2,'word':3},'text':'Automate team workflows.'}]}
+elif mode=='answer-true': value={'answer':True}
 elif mode=='answer-false': value={'answer':False}
 elif mode=='answer-maybe': value={'answer':None}
 elif mode=='bad-answer': value={'answer':'yes'}
