@@ -14,23 +14,38 @@ Inspect the website below. Use web search if needed. Describe its offering, audi
 '''
 
 website_brief = '''
-Fill the website brief from the observed pages. Keep websiteUrl as the target URL. Use null for unknown scalar facts and [] for absent observations. Research questions are follow-up questions, not established usability defects. Include the URLs actually inspected.
+Describe the observed website using the schema. Fill offering, primaryAction, and url from the pages. isDemo means the observed action invites booking a demo. If the required facts are unavailable, explain what is missing instead of inventing them.
 '''
 
 website_study = '''
-Fill the generated structure for the website we inspected. Base observedContent on the pages and attach source URLs. Label marketing implications and UX hypotheses as interpretations. Recommend practical research questions and next steps. Do not invent visits, experiments, or user-test findings. Use null or [] when evidence is missing.
+Fill this structure from the observed website. Use the actual headline and demo CTA evidence. Suggest one useful UX interview question. Do not invent observations.
 '''
 
 research_structure = '''
-Design a compact JSON Schema for a marketer and UX researcher reviewing this website. Describe the structure in plain English first; do not fill in the review yet.
-Use one root object with websiteUrl, positioningSummary, observations, and nextResearchSteps.
-Each observation should have observedContent, sourceUrl, marketingImplication, uxHypothesis, and a questionToTest.
-Observed content and its URL are evidence. Implications and hypotheses must be labeled as interpretations; questions should be suitable for interviews or usability testing.
-Explain each field's type. Allow null for unknown scalar values and empty arrays for missing evidence. Keep the structure small.
+Design a small website-review structure with headline (text), hasDemoCTA (boolean), and nextQuestion (text for a UX interview). Describe the fields; do not fill them yet.
 '''
 
 json_schema = '''
-Convert the following design into a JSON Schema document, not a filled review or an example JSON object.
-The root must have type object. Every object must declare properties, required containing every property name, and additionalProperties false.
-Use only type, properties, required, additionalProperties, items, and description. Give arrays an items schema. Use [string, null] as the type for nullable strings. Return only the JSON Schema.
+Turn this structure into JSON Schema. Use type, properties, required, and additionalProperties false. All fields are required. Return only the schema.
+'''
+
+# Matches the three Haskell records in the first Jeff example.
+website_brief_schema = '''
+{
+  "type": "object",
+  "properties": {
+    "offering": {
+      "type": "object",
+      "properties": {"productName": {"type": "string"}, "audience": {"type": "string"}},
+      "required": ["productName", "audience"], "additionalProperties": false
+    },
+    "primaryAction": {
+      "type": "object",
+      "properties": {"label": {"type": "string"}, "isDemo": {"type": "boolean"}},
+      "required": ["label", "isDemo"], "additionalProperties": false
+    },
+    "url": {"type": "string"}
+  },
+  "required": ["offering", "primaryAction", "url"], "additionalProperties": false
+}
 '''

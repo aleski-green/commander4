@@ -136,4 +136,4 @@ Examples live in `examples/`, generated files in `results/` (local only; ignored
 python3 scripts/test.py
 ```
 
-242 passing assertions, including parameterized cases and compiler rejection checks; both Haskell examples compile. The 36 notebook examples were checked separately with mock responses. No real model calls are needed for tests.
+242 passing assertions, including parameterized cases and compiler rejection checks; both Haskell examples compile. The notebook examples were checked separately with mock responses. No real model calls are needed for tests.
