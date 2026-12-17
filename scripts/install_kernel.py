@@ -64,6 +64,7 @@ def main():
                        ':load Commander4.hs support/Commander4Notebook.hs\n'
                        'import Commander4Notebook\n'
                        'cfg <- enableNotebookOutput\n'
+                       'let runcmd command input = run cfg command input\n'
                        ':set -XMultilineStrings\n')
     argv = []
     original = iter(base.argv)

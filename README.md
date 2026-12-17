@@ -5,9 +5,10 @@ Commands are immutable data. Building or inspecting them never executes a model,
 
 ```haskell
 cfg <- loadConfig "prompts.toml"
-run cfg answer "Is 2 + 2 equal to 4?"
+let runcmd command input = run cfg command input
+runcmd answer "Is 2 + 2 equal to 4?"
 let brief = call <+> trim 100 <+> format "markdown"
-run cfg brief "Explain the design tradeoffs."
+runcmd brief "Explain the design tradeoffs."
 ```
 
 ## Explicit API
@@ -31,7 +32,13 @@ The shorthand `rubric 10` and `trim 100` validate their integer argument before 
 
 ## Commands
 
-Use each command as `run cfg command input`.
+Use each command as `runcmd command input`. The notebook binds `runcmd` automatically. In a script, bind it after loading `cfg`:
+
+```haskell
+let runcmd command input = run cfg command input
+```
+
+The explicit arguments keep the shortcut polymorphic in ordinary Haskell scripts too. It captures the current configuration; rebind it after changing `cfg`. For another config, define `let runfast command input = run fast command input`.
 
 | Command value | Output payload | Behavior |
 |---|---|---|
@@ -64,8 +71,8 @@ Saved origin files from the previous API remain compatible.
 ```haskell
 chat <- session
 let briefChat = inSession chat (trim 100)
-run cfg briefChat "Remember: we are making a reading tracker."
-run cfg briefChat "Compare the storage options."
+runcmd briefChat "Remember: we are making a reading tracker."
+runcmd briefChat "Compare the storage options."
 ```
 
 `<+>` combines instructions into **one initial model call**. `let` builds a command; `<-` binds an executed result.
@@ -83,7 +90,7 @@ Explicit configuration applies on each run; the session retains its working dire
 ```haskell
 joinText "first" "second"                         -- Result joined with newline
 "hello " ++ "world"                         -- ordinary String
-run cfg (trim 100) input >>= run cfg (format "markdown") -- two calls
+runcmd (trim 100) input >>= runcmd (format "markdown") -- two calls
 ```
 
 Ordinary strings and prior outputs are accepted directly, including by combined commands.
@@ -93,9 +100,9 @@ Use `text result` with ordinary Haskell string functions; use `decorate f result
 
 ```haskell
 webChat <- session
-page <- run cfg (resume webChat) "Open https://sapiens4.ai/. Find evidence of teamwork or workflow automation. Use web search if needed. Return brief exact quotes with source URLs, at most 25 quoted words per source."
+page <- runcmd (resume webChat) "Open https://sapiens4.ai/. Find evidence of teamwork or workflow automation. Use web search if needed. Return brief exact quotes with source URLs, at most 25 quoted words per source."
 let pick = inSession webChat (cherrypicker page)
-evid <- run cfg pick "Evidence of teamwork or workflow automation"
+evid <- runcmd pick "Evidence of teamwork or workflow automation"
 evid
 ```
 
@@ -107,8 +114,8 @@ Web search is available by default; content-only formatting, trimming, and selec
 
 ```haskell
 let subject = "Assess the quality and usefulness of https://sapiens4.ai/"
-rub <- run cfg (rubric 10) subject
-assessment <- run cfg (judge rub <+> trim 300) subject
+rub <- runcmd (rubric 10) subject
+assessment <- runcmd (judge rub <+> trim 300) subject
 totalScore (value assessment)
 judgments (judgment (value assessment))
 ```
@@ -137,7 +144,7 @@ Action/program payloads validate model reports, not independent proof of tool su
 let debug = configure defaults {model = Just "gpt-6.1-terra"} cfg
 run debug call "Hello"
 run (quiet cfg) call "Return silently"
-run cfg (yolo act) "Do the authorized task"
+runcmd (yolo act) "Do the authorized task"
 ```
 
 Precedence: global TOML settings, command settings, explicit `configure` overrides. Options are immutable; independent configs cannot interfere.
@@ -171,16 +178,21 @@ python3 scripts/install_kernel.py --base-kernel haskell
 python3 -m jupyterlab Commander4-Playground.ipynb
 ```
 
-The installer reuses IHaskell, exposes the locally installed core libraries, and loads Commander4, Markdown display, triple quotes, and an explicit quiet `cfg` binding.
+The installer reuses IHaskell, exposes the locally installed core libraries, and loads Commander4, Markdown display, triple quotes, and an explicit quiet `cfg` binding and the `runcmd` shortcut.
 Model commands return values for rich display; intermediate bound results remain silent.
-After changing templates: `cfg <- enableNotebookOutput`. After changing Haskell: reload and bind `cfg` again.
+After changing templates: reload `cfg` and rebind `runcmd`. After changing Haskell: reload the module, then run:
+
+```haskell
+cfg <- enableNotebookOutput
+let runcmd command input = run cfg command input
+```
 
 ```haskell
 let input = """
   Paste multiple lines here.
   Markdown tables, lists, and paragraphs are allowed.
   """
-run cfg call input
+runcmd call input
 ```
 
 For GHC 9.14, IHaskell’s `ghc-parser` must pass `supportedLanguagesAndExtensions (platformArchOS (targetPlatform flags))` to `getOptions`; an empty list rejects valid LANGUAGE pragmas. The local IHaskell build has this compatibility fix.
@@ -192,13 +204,13 @@ Validation: 104 regression/type-safety checks passed, both examples compiled, an
 
 ## Migration from executable command functions
 
-- `answer input` → `run cfg answer input`
+- `answer input` → `runcmd answer input`
 - `review <- judge rub <+> trim 200` → `let review = judge rub <+> trim 200`
-- `review input` → `run cfg review input`
-- `load path` → `run cfg (load path) ""`
+- `review input` → `runcmd review input`
+- `load path` → `runcmd (load path) ""`
 - `info command` → `info cfg command` (pure)
 - `withOptions opts action` → `run (configure opts cfg) command input`
-- `using path action` → `cfg <- loadConfig path`, then `run cfg ...`
+- `using path action` → `cfg <- loadConfig path`, rebind `runcmd`, then call it
 - `quiet action` / `refined action` → execute with `quiet cfg`, display the final value
 - `resume chat <+> rubric n` → `inSession chat (rubric n)` to keep `Rubric` as the payload
 - `command <+> "extra text"` → `command <+> instruction "extra text"`

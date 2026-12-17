@@ -22,19 +22,20 @@ main = do
 workflow :: IO ()
 workflow = do
   cfg <- loadConfig "prompts.toml"
-  decision <- run cfg answer "Is 2 + 2 equal to 4?"
+  let runcmd command input = run cfg command input
+  decision <- runcmd answer "Is 2 + 2 equal to 4?"
   case value decision of
     Just True -> putStrLn "yes"
     Just False -> putStrLn "no"
     Nothing -> putStrLn "uncertain"
-  rub <- run cfg (rubric 3) "A local reading tracker that adds books and records completion."
+  rub <- runcmd (rubric 3) "A local reading tracker that adds books and records completion."
   let review = judge rub <+> trim 200 <+> format "markdown"
-  assessment <- run cfg review (toResult "Adding books works and is tested. Completion is not implemented.")
+  assessment <- runcmd review (toResult "Adding books works and is tested. Completion is not implemented.")
   print (totalScore (value assessment))
   mapM_ (print . verdict) (judgments (judgment (value assessment)))
-  raw <- run cfg (jeff projectSchema) "Project name: Reading Tracker"
+  raw <- runcmd (jeff projectSchema) "Project name: Reading Tracker"
   case decodeOutput decodeProject raw of
     Left err -> putStrLn ("Invalid project: " ++ err)
     Right project -> print (projectName (value project))
-  receipt <- run cfg (export "results/typed-assessment.json") assessment
+  receipt <- runcmd (export "results/typed-assessment.json") assessment
   print (writtenPath (value receipt), writtenBytes (value receipt))
