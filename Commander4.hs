@@ -508,7 +508,7 @@ overlay a b = Options
 -- TOML handles grammar and duplicate keys; the domain checks allowed settings.
 type Settings = M.Map String (M.Map String Toml.Value)
 parseSettings :: String -> Either String Settings
-parseSettings raw = either (Left . show) (fmap M.fromList . settingsSections "") (Toml.parseTOML "prompts.toml" (T.pack raw))
+parseSettings raw = either (Left . show) (fmap M.fromList . settingsSections "") (Toml.parseTOML "config.toml" (T.pack raw))
 settingsSections :: String -> Toml.Value -> Either String [(String, M.Map String Toml.Value)]
 settingsSections section (Toml.Table fields)
   | section `elem` ["", "commands"] = concat <$> traverse (settingsSection section) (M.toList fields)

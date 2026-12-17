@@ -1,9 +1,9 @@
 # Commander4
 
-A typed Haskell DSL over `codex exec`. Commands are data; `run` executes them. The core is one file, `Commander4.hs`; prompts live in `prompts.toml`.
+A typed Haskell DSL over `codex exec`. Commands are data; `run` executes them. The core is one file, `Commander4.hs`; model settings and command templates live in `config.toml`.
 
 ```haskell
-cfg <- loadConfig "prompts.toml"
+cfg <- loadConfig "config.toml"
 let runcmd command input = run cfg command input
 
 runcmd answer "Is 2 + 2 equal to 4?"
@@ -35,6 +35,8 @@ python3 -m jupyterlab Commander4.ipynb
 The notebook loads Commander4, `cfg`, `runcmd`, Markdown rendering, and triple quotes automatically. Run cells in order with **Shift+Enter**. Reinstall the kernel after changing dependencies; restart it after changing the module. Restarting clears variables and session handles.
 
 For GHC 9.14, IHaskell's `ghc-parser` must pass `supportedLanguagesAndExtensions (platformArchOS (targetPlatform flags))` to `getOptions`, rather than `[]`. The local build includes this fix.
+
+Notebook inputs live in `notebook.toml`. Edit its multiline strings, save, then rerun `brief <- notebookPrompt "brief"` (or the setup cell). Each lookup reads the current file; no kernel restart or model call is needed. Add more named strings as needed.
 
 ## Commands
 

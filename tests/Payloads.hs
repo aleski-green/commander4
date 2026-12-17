@@ -27,7 +27,7 @@ main = do
       schema="{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"active\":{\"type\":\"boolean\"}},\"required\":[\"name\",\"active\"],\"additionalProperties\":false}"
   createDirectoryIfMissing True dir
   setEnv "SIMPLE_TEST_DIR" dir
-  cfg <- quiet . configure opts <$> loadConfig "prompts.toml"
+  cfg <- quiet . configure opts <$> loadConfig "config.toml"
   do
     mode "normal"
     reply <- run cfg call "hello"

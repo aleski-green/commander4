@@ -82,7 +82,7 @@ main = do
   setEnv "SIMPLE_TEST_DIR" dir
   setEnv "SIMPLE_MODE" "schema"
   setEnv "SCHEMA_RESPONSE" "{}"
-  cfg <- quiet . configure defaults {executable=Just (root ++ "/tests/fake_codex.py")} <$> loadConfig "prompts.toml"
+  cfg <- quiet . configure defaults {executable=Just (root ++ "/tests/fake_codex.py")} <$> loadConfig "config.toml"
   before <- logs
   badSchema <- try (run cfg (jeff "{\"pattern\":\"x\"}") "x") :: IO (Either CommanderError (Output Json))
   after <- logs

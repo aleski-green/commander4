@@ -75,7 +75,7 @@ def main():
             argv.append(arg)
     env = dict(base.env)
     env.update(GHC_ENVIRONMENT=str(environment),
-               COMMANDER4_PROMPTS=str(root / 'prompts.toml'),
+               COMMANDER4_PROMPTS=str(root / 'config.toml'),
                COMMANDER4_SOURCE=str(root / 'Commander4.hs'))
     spec = {'argv': argv + ['--conf', str(startup)],
             'display_name': 'Haskell · Commander4', 'language': 'haskell',

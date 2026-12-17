@@ -17,7 +17,7 @@ main = do
  createDirectoryIfMissing True dir
  writeFile(dir++"/calls.jsonl") ""
  setEnv "SIMPLE_TEST_DIR" dir
- cfg <- quiet . configure opts <$> loadConfig "prompts.toml"
+ cfg <- quiet . configure opts <$> loadConfig "config.toml"
  do
   chat <- session
   before <- length <$> logs

@@ -20,7 +20,7 @@ main = do
   createDirectoryIfMissing True dir
   writeFile (dir++"/calls.jsonl") ""
   setEnv "SIMPLE_TEST_DIR" dir
-  cfg <- quiet . configure opts <$> loadConfig "prompts.toml"
+  cfg <- quiet . configure opts <$> loadConfig "config.toml"
   do
     mode "answer-true"; a <- run cfg answer "Yes?"; assertC "answer true" (value a==Just True)
     mode "answer-false"; a <- run cfg answer "No?"; assertC "answer false" (value a==Just False)

@@ -28,7 +28,7 @@ workflow = do
         ]
   putStrLn (encodeJSON transaction)
   print (parseJSON (encodeJSON transaction) == Right transaction)
-  cfg <- loadConfig "prompts.toml"
+  cfg <- loadConfig "config.toml"
   let runcmd command input = run cfg command input
   decision <- runcmd answer "Is 2 + 2 equal to 4?"
   case value decision of

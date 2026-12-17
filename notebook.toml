@@ -1,0 +1,36 @@
+# Editable notebook inputs. Save, then rerun the cell that reads the prompt.
+# Triple single quotes preserve pasted text literally, including quotes and backslashes.
+
+website = "https://sapiens4.ai/"
+
+brief = '''
+Launch a workflow tool for small marketing teams.
+Plan campaigns, assign owners, and track approvals in one place.
+Invite visitors to book a demo. Avoid unsupported claims.
+'''
+
+inspect_website = '''
+Inspect the website below. Use web search if needed. Describe its offering, audience, main sections, calls to action, and trust signals. Include source URLs and short exact quotes about teamwork or workflow automation: at most 25 quoted words per source. Separate observations from guesses. If inaccessible, return Cant: and the reason.
+'''
+
+website_brief = '''
+Fill the website brief from the observed pages. Keep websiteUrl as the target URL. Use null for unknown scalar facts and [] for absent observations. Research questions are follow-up questions, not established usability defects. Include the URLs actually inspected.
+'''
+
+website_study = '''
+Fill the generated structure for the website we inspected. Base observedContent on the pages and attach source URLs. Label marketing implications and UX hypotheses as interpretations. Recommend practical research questions and next steps. Do not invent visits, experiments, or user-test findings. Use null or [] when evidence is missing.
+'''
+
+research_structure = '''
+Design a compact JSON Schema for a marketer and UX researcher reviewing this website. Describe the structure in plain English first; do not fill in the review yet.
+Use one root object with websiteUrl, positioningSummary, observations, and nextResearchSteps.
+Each observation should have observedContent, sourceUrl, marketingImplication, uxHypothesis, and a questionToTest.
+Observed content and its URL are evidence. Implications and hypotheses must be labeled as interpretations; questions should be suitable for interviews or usability testing.
+Explain each field's type. Allow null for unknown scalar values and empty arrays for missing evidence. Keep the structure small.
+'''
+
+json_schema = '''
+Convert the following design into a JSON Schema document, not a filled review or an example JSON object.
+The root must have type object. Every object must declare properties, required containing every property name, and additionalProperties false.
+Use only type, properties, required, additionalProperties, items, and description. Give arrays an items schema. Use [string, null] as the type for nullable strings. Return only the JSON Schema.
+'''
