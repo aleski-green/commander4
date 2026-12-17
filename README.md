@@ -175,7 +175,7 @@ For notebooks, first install JupyterLab and a working IHaskell kernel using the 
 ```sh
 python3 -m pip install jupyterlab jupyter-client
 python3 scripts/install_kernel.py --base-kernel haskell
-python3 -m jupyterlab Commander4-Playground.ipynb
+python3 -m jupyterlab Commander4.ipynb
 ```
 
 The installer reuses IHaskell, exposes the locally installed core libraries, and loads Commander4, Markdown display, triple quotes, and an explicit quiet `cfg` binding and the `runcmd` shortcut.
@@ -198,7 +198,7 @@ runcmd call input
 For GHC 9.14, IHaskell’s `ghc-parser` must pass `supportedLanguagesAndExtensions (platformArchOS (targetPlatform flags))` to `getOptions`; an empty list rejects valid LANGUAGE pragmas. The local IHaskell build has this compatibility fix.
 
 The core is one file. The existing `support/Commander4Notebook.hs` only adapts display for IHaskell.
-`Commander4.ipynb` has every command; `Commander4-Playground.ipynb` is the working notebook.
+`Commander4.ipynb` is the single notebook: practical examples for every command, followed by two Jeff website research workflows. Run cells in order; the examples share typed results and a research session.
 Examples are in `examples/`; generated files belong in ignored `results/`; compiler/test artifacts go in `.build/`.
 Validation: 104 regression/type-safety checks passed, both examples compiled, and fresh repository and live notebook kernels passed startup, triple-quote, typed-table, composition, and same-session retry checks. Tests use fake Codex processes; no real model calls were made.
 
