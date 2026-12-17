@@ -1,0 +1,20 @@
+# Local model output and provenance
+/results/
+*.origin
+# Haskell build products
+.build/
+dist-newstyle/
+*.o
+*.hi
+*.dyn_o
+*.dyn_hi
+.ghc.environment.*
+# Notebook state and Python environments
+.ipynb_checkpoints/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+.env
+.env.*
