@@ -38,7 +38,9 @@ workflow = do
   rub <- runcmd (rubric 3) "A local reading tracker that adds books and records completion."
   let review = judge rub <+> trim 200 <+> format "markdown"
   assessment <- runcmd review (toResult "Adding books works and is tested. Completion is not implemented.")
-  print (totalScore (value assessment))
+  let rating :: Scientific
+      rating = totalScore (value assessment)
+  print rating
   mapM_ (print . verdict) (judgments (judgment (value assessment)))
   raw <- runcmd (jeff projectSchema) "Project name: Reading Tracker"
   case decodeOutput decodeProject raw of

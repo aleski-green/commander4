@@ -53,7 +53,7 @@ import qualified Data.Aeson.Key as K
 import qualified Data.Aeson.KeyMap as KM
 import Data.Foldable (toList)
 import qualified Data.JSON.JSONSchema as JS
-import Data.Scientific (Scientific, fromFloatDigits, toBoundedInteger)
+import Data.Scientific (Scientific, scientific, toBoundedInteger)
 import Data.Aeson.Decoding.Text (textToTokens)
 import Data.Aeson.Decoding.Tokens
 import qualified Data.ByteString.Lazy as BL
@@ -98,7 +98,7 @@ pattern ReadFormatted {formattedText, formatName} <- Formatted formattedText for
 data Assessment = Assessment Judgment deriving (Eq, Show)
 pattern ReadAssessment :: Judgment -> Assessment
 pattern ReadAssessment {judgment} <- Assessment judgment
-totalScore :: Assessment -> Double
+totalScore :: Assessment -> Scientific
 totalScore = judgmentTotal . judgments . judgment
 data Position = Position Int Int deriving (Eq, Show)
 pattern ReadPosition :: Int -> Int -> Position
@@ -582,7 +582,7 @@ instance Prompt Rubric where
 data JudgedCriterion = JudgedCriterion Criterion (Maybe Bool) Confidence deriving (Eq, Show)
 pattern ReadJudgedCriterion :: Criterion -> (Maybe Bool) -> Confidence -> JudgedCriterion
 pattern ReadJudgedCriterion {judgedCriterion, verdict, confidence} <- JudgedCriterion judgedCriterion verdict confidence
-score :: JudgedCriterion -> Double
+score :: JudgedCriterion -> Scientific
 score row = scoreRow (importance (judgedCriterion row)) (confidence row) (verdict row)
 data Judgment = Judgment [JudgedCriterion] deriving (Eq, Show)
 pattern ReadJudgment :: [JudgedCriterion] -> Judgment
@@ -640,15 +640,17 @@ checkedRubric count rows =
       distinct = length (nub (map criterion rows)) == count
   in MkRubric rows <$ require expectedCount "Wrong rubric row count" <* require distinct "Criteria must be distinct"
 
-scoreRow :: Importance -> Confidence -> Maybe Bool -> Double
-scoreRow imp conf value = fromIntegral (iw * cw * aw) / 20000
+scoreRow :: Importance -> Confidence -> Maybe Bool -> Scientific
+scoreRow imp conf value = scientific (iw * cw * aw * 5) (-5)
   where
-    iw = case imp of Low -> 30; Med -> 50; High -> 80; Crucial -> 100 :: Int
-    cw = case conf of LowConfidence -> 33; MedConfidence -> 66; HighConfidence -> 99 :: Int
-    aw = case value of Just True -> 2; Nothing -> 1; Just False -> 0 :: Int
+    iw = case imp of Low -> 30; Med -> 50; High -> 80; Crucial -> 100 :: Integer
+    cw = case conf of LowConfidence -> 33; MedConfidence -> 66; HighConfidence -> 99 :: Integer
+    aw = case value of Just True -> 2; Nothing -> 1; Just False -> 0 :: Integer
 
-judgmentTotal :: [JudgedCriterion] -> Double
-judgmentTotal rows = if null rows then 0 else sum (map score rows) / fromIntegral (length rows)
+judgmentTotal :: [JudgedCriterion] -> Scientific
+judgmentTotal [] = 0
+judgmentTotal rows = scientific (round (average * 1000000000000)) (-12)
+  where average = sum (map (toRational . score) rows) / fromIntegral (length rows)
 
 readJudgment :: [Criterion] -> Result -> Either String Judgment
 readJudgment expected raw = parseJSON (text raw) >>= field "criteria" >>= arrayValue >>= checkedJudgment expected
@@ -666,8 +668,8 @@ readJudgedCriterion expected row =
 
 judgmentJSON :: [JudgedCriterion] -> Json
 judgmentJSON rows = JObject [("criteria", JArray [JObject (criterionFields c ++
-  [("answer",maybe JNull JBool a),("confidence",JString (confidenceName conf)),("score",JNumber (fromFloatDigits (score row)))]) |
-  row@(JudgedCriterion c a conf) <- rows]), ("total",JNumber (fromFloatDigits (judgmentTotal rows)))]
+  [("answer",maybe JNull JBool a),("confidence",JString (confidenceName conf)),("score",JNumber (score row))]) |
+  row@(JudgedCriterion c a conf) <- rows]), ("total",JNumber (judgmentTotal rows))]
 
 objectSchema :: [(String,Json)] -> Json
 objectSchema properties = JObject [("type",JString "object"),("properties",JObject properties),

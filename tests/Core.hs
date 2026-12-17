@@ -34,8 +34,32 @@ main = do
     mode "bad-rubric"; reject "enforce N" (run cfg (rubric 2) "bad")
     mode "judge"; review <- run cfg (judge rub) "Evidence"
     let j = judgment (value review); total = totalScore (value review)
-    assertC "scores deterministic; maybe half credit; divide by N" (map score (judgments j)==[0.99,0.0825] && abs(total-0.53625)<1e-12)
+    assertC "scores deterministic; maybe half credit; divide by N" (map score (judgments j)==[0.99,0.0825] && total==0.53625)
     assertC "judgment table columns and total" ("| answer | confidence | score |" `isInfixOf` resultMarkdown review && "0.53625" `isInfixOf` text review)
+    let rowJSON n imp conf answer = JObject
+          [("criteria",JString ("Criterion " ++ show n)),("question",JString "Is it met?"),
+           ("importance",JString imp),("confidence",JString conf),("answer",answer)]
+        fromRows rows = either fail pure (rescore (encodeJSON (JObject [("criteria",JArray rows)])))
+    forM_ [("low",30),("med",50),("high",80),("crucial",100)] $ \(imp,iw) ->
+      forM_ [("low",33),("med",66),("high",99)] $ \(conf,cw) ->
+        forM_ [(JBool True,2),(JNull,1),(JBool False,0)] $ \(answer,aw) -> do
+          exact <- fromRows [rowJSON 1 imp conf answer]
+          let expected = fromInteger (iw*cw*aw) * 0.00005 :: Scientific
+          assertC "row score and single-row total are exact decimals"
+            (map score (judgments (judgment (value exact))) == [expected] && totalScore (value exact) == expected)
+    let sparseRows n imp = rowJSON 1 imp "low" (JBool True) :
+          [rowJSON i imp "low" (JBool False) | i <- [2..n]]
+    repeating <- fromRows (sparseRows 7 "low")
+    assertC "repeating average rounds once to 12 decimal places" (totalScore (value repeating) == 0.014142857143)
+    tieUp <- fromRows (sparseRows 1024 "low")
+    tieDown <- fromRows (sparseRows 1024 "med")
+    assertC "halfway total rounds odd last digit up to even" (totalScore (value tieUp) == 0.000096679688)
+    assertC "halfway total keeps even last digit" (totalScore (value tieDown) == 0.000161132812)
+    reordered <- fromRows (reverse (sparseRows 7 "low"))
+    assertC "exact sum is independent of criterion order" (totalScore (value reordered) == totalScore (value repeating))
+    case parseJSON (text repeating) of
+      Right (JObject fields) -> assertC "JSON total equals typed Scientific total" (lookup "total" fields == Just (JNumber (totalScore (value repeating))))
+      _ -> error "Expected assessment JSON"
     mode "bad-judge"; reject "judge preserves row identity/order" (run cfg (judge rub) "bad")
     mode "rubric"; before <- length <$> logs
     let combined = rubric 2 <+> format "markdown"
@@ -47,7 +71,7 @@ main = do
     mode "judge"
     let jcmd = judge rub <+> trim 100 <+> format "markdown"
     r <- run cfg jcmd (toResult "Evidence")
-    assertC "judge composition validates and calculates score" (abs(totalScore (value r)-0.53625)<1e-12 && "0.53625" `isInfixOf` text r)
+    assertC "judge composition validates and calculates score" (totalScore (value r)==0.53625 && "0.53625" `isInfixOf` text r)
     mode "answer-true"
     let acmd = answer <+> trim 10
     r <- run cfg acmd (toResult "Yes?")

@@ -131,6 +131,8 @@ row score = importance × confidence × answer
 total = sum(row scores) / N
 ```
 
+`score` and `totalScore` return `Scientific`. Row scores and their sum are exact. The average is computed as an exact `Rational` internally and rounded once to 12 decimal places, using ties-to-even; for example, `0.099 / 7` becomes `0.014142857143`. The maximum absolute rounding error is `0.0000000000005`. Scientific cannot represent infinitely repeating decimals. JSON serialization uses these same values directly.
+
 N includes uncertain rows. The maximum is .99. Low scores can reflect missing evidence; inspect verdicts before interpreting them.
 `rescore previous` returns `Either String (Output Assessment)` locally without calling a model.
 
@@ -145,7 +147,7 @@ This is an explicit subset, backed by `jsonschema-0.3.0.1`, not full JSON Schema
 Use `decodeOutput decoder output` for additional application-specific validation and an `Output YourType` with preserved history.
 JSON parsing uses Aeson and rejects duplicate keys, malformed input, and non-JSON values such as NaN/Infinity. `JNumber Scientific` retains exact base-10 values (within Scientific's `Int` exponent range); parsing and encoding no longer round through `Double`. JSON numeric spelling can change during encoding. Keep identifiers as strings when leading zeros or text identity matter.
 
-`Scientific` is re-exported for payload type signatures. Existing `JNumber` numeric literals still work. Code supplying a `Double` must convert explicitly with `Data.Scientific.fromFloatDigits`; this cannot recover precision already lost in a `Double`. Parse original JSON or construct decimals with `scientific coefficient exponent` for exact values. `score` and `totalScore` retain their existing `Double` API and arithmetic; their JSON serialization converts explicitly.
+`Scientific` is re-exported for payload type signatures. Existing `JNumber` numeric literals still work. Code supplying a `Double` must convert explicitly with `Data.Scientific.fromFloatDigits`; this cannot recover precision already lost in a `Double`. Parse original JSON or construct decimals with `scientific coefficient exponent` for exact values. `score` and `totalScore` now return `Scientific`; callers requiring `Double` can convert explicitly with `realToFrac`. Avoid dividing Scientific values by arbitrary counts: use an explicit rational-to-decimal rounding policy for non-terminating results.
 Action/program payloads validate model reports, not independent proof of tool success. File receipts describe actual writes and UTF-8 byte counts.
 
 ## Configuration and failures
@@ -212,7 +214,7 @@ For GHC 9.14, IHaskell’s `ghc-parser` must pass `supportedLanguagesAndExtensio
 The core is one file. The existing `support/Commander4Notebook.hs` only adapts display for IHaskell.
 `Commander4.ipynb` is the single notebook: practical examples for every command, followed by two Jeff website research workflows. Run cells in order; the examples share typed results and a research session.
 Examples are in `examples/`; generated files belong in ignored `results/`; compiler/test artifacts go in `.build/`.
-Validation: 201 regression/type-safety checks passed and both examples compiled. All 36 notebook code examples were checked with mock model responses, including both Jeff workflows. Tests cover schema preflight, nested violations, references, session recovery, trim corrections, and validation before file writes. No real model calls were made.
+Validation: 242 regression/type-safety checks passed and both examples compiled. All 36 notebook code examples were checked with mock model responses, including both Jeff workflows. Tests cover schema preflight, nested violations, references, session recovery, trim corrections, and validation before file writes. No real model calls were made.
 
 ## Migration from executable command functions
 
@@ -231,7 +233,7 @@ Validation: 201 regression/type-safety checks passed and both examples compiled.
 
 ## Measured refactor
 
-Core size after the original refactor: **1,813 → 1,203 physical lines** (33.6% reduction). Local Jeff schema validation adds 95 lines, bringing the core to **1,298 lines**. Switching JSON numbers to Scientific adds one import line, for **1,299 lines**. The estimated 800–1,000-line target has **not** been reached. No implementation was moved to another core file.
+Core size after the original refactor: **1,813 → 1,203 physical lines** (33.6% reduction). Local Jeff schema validation adds 95 lines, bringing the core to **1,298 lines**. Switching JSON numbers to Scientific adds one import line, for **1,299 lines**. Scientific scoring adds two lines, bringing the current core to **1,301 lines**. The estimated 800–1,000-line target has **not** been reached. No implementation was moved to another core file.
 
 Removed custom TOML parsing, composition type families, manual process worker management, repeated final decoding, stored derived scores/counts, and repeated table formatting. Constrained constructors remain hidden; unidirectional record patterns supply read-only accessors. Global mutable variables and `unsafePerformIO` uses remain zero.
 
@@ -239,4 +241,4 @@ The remaining size includes domain validation, JSON schemas and duplicate-key re
 
 Following [spec4’s Haskell style](https://github.com/fatmahalqaisi-code/spec4/blob/main/flow/step_5.implementation.hs.yaml), domain logic and prompt generation are pure, configuration is explicit, and pure/IO code is separated. This is not full spec4 conformance: resource-management IO helpers remain private, some local helpers remain, and the existing Haskell regression suite is retained. No Lean specification or verification-agent workflow is claimed.
 
-Measured with `o200k_base`: **18,383 tokens**, **11,383 above** spec4’s 7,000-token cap. The explicit project decision is to retain one core file and all functionality and report this overage.
+Measured with `o200k_base`: **18,400 tokens**, **11,400 above** spec4’s 7,000-token cap. The explicit project decision is to retain one core file and all functionality and report this overage.
