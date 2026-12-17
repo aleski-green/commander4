@@ -3,6 +3,7 @@ import Commander4
 import Control.Exception
 import Control.Monad
 import Data.List (isInfixOf)
+import Data.Scientific (scientific)
 import qualified Data.ByteString as BS
 import System.Environment
 import System.Directory hiding (executable)
@@ -103,6 +104,22 @@ main = do
     check "smart word limit rejects negative" (either (const True) (const False) (mkWordLimit (-1)))
     check "nested JSON duplicate rejected" (either (const True) (const False) (parseJSON "{\"x\":{\"k\":1,\"k\":2}}"))
     check "JSON Unicode roundtrip" (parseJSON (encodeJSON (JString "héllo 🌍\n")) == Right (JString "héllo 🌍\n"))
+    let numericCases =
+          [ ("large positive integer", "900021124124121213", 900021124124121213)
+          , ("large negative integer", "-900021124124121213", -900021124124121213)
+          , ("precise decimal", "0.12345678901234567890123456789", scientific 12345678901234567890123456789 (-29))
+          , ("large exponent", "1e4000", scientific 1 4000)
+          , ("small exponent", "1e-4000", scientific 1 (-4000))
+          ]
+    forM_ numericCases $ \(label,source,expected) -> do
+      check ("exact JSON number: " ++ label) (parseJSON source == Right (JNumber expected))
+      check ("exact JSON roundtrip: " ++ label) (parseJSON (encodeJSON (JNumber expected)) == Right (JNumber expected))
+    check "Scientific decimal addition" (JNumber (0.1 + 0.2) == JNumber 0.3)
+    check "quoted IDs retain leading zeros" (parseJSON "{\"transactionId\":\"00900021124124121213\"}" == Right (JObject [("transactionId",JString "00900021124124121213")]))
+    forM_ ["NaN", "Infinity", "-Infinity"] $ \invalid ->
+      check ("non-JSON number rejected: " ++ invalid) (either (const True) (const False) (parseJSON invalid))
+    let fractionalCoordinate = "{\"excerpts\":[{\"start\":{\"row\":1.00000000000000001,\"word\":1},\"end\":{\"row\":1,\"word\":1},\"text\":\"hello\"}]}"
+    check "coordinate cannot round a fractional value into an integer" (either (const True) (const False) (validate (cherrypicker "hello") (toResult fractionalCoordinate)))
     check "JSON trailing content rejected" (either (const True) (const False) (parseJSON "true false"))
     beforeInspect <- readFile (dir++"/calls.jsonl") >>= \x -> length x `seq` pure x
     let direct = format "markdown" <+> trim 100

@@ -2,6 +2,7 @@ module Main where
 
 import Commander4
 import Control.Exception (try)
+import Data.Scientific (scientific)
 
 newtype Project = Project { projectName :: String } deriving (Eq, Show)
 
@@ -21,6 +22,12 @@ main = do
 
 workflow :: IO ()
 workflow = do
+  let transaction = JObject
+        [ ("amount", JNumber (scientific 123456789012345678901 (-4)))
+        , ("transactionId", JString "900021124124121213")
+        ]
+  putStrLn (encodeJSON transaction)
+  print (parseJSON (encodeJSON transaction) == Right transaction)
   cfg <- loadConfig "prompts.toml"
   let runcmd command input = run cfg command input
   decision <- runcmd answer "Is 2 + 2 equal to 4?"

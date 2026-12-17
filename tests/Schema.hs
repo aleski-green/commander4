@@ -4,6 +4,7 @@ import Control.Exception (try)
 import Control.Monad (unless, forM_, void)
 import Data.Either (isLeft, isRight)
 import Data.List (isInfixOf)
+import Data.Scientific (scientific)
 import System.Directory hiding (executable)
 import System.Environment
 
@@ -94,6 +95,15 @@ main = do
   good <- run cfg (inSession chat (jeff object <+> trim 20)) "try again"
   sid2 <- sessionId chat
   check "valid retry uses same session and keeps history" (sid == sid2 && "resume" `isInfixOf` show (origin good))
+  let numericSchema = "{\"type\":\"object\",\"properties\":{\"transactionId\":{\"const\":900021124124121213},\"amount\":{\"type\":\"number\"}},\"required\":[\"transactionId\",\"amount\"],\"additionalProperties\":false}"
+      numericResponse = "{\"transactionId\":900021124124121213,\"amount\":0.12345678901234567890123456789}"
+      exactPayload = JObject [("transactionId", JNumber 900021124124121213), ("amount", JNumber (scientific 12345678901234567890123456789 (-29)))]
+  setEnv "SCHEMA_RESPONSE" numericResponse
+  forM_ [jeff numericSchema, jsonify] $ \command -> do
+    result <- run cfg command "Return the transaction"
+    check "JSON command returns exact numeric payload" (value result == exactPayload)
+    check "returned JSON payload re-encodes without rounding" (parseJSON (encodeJSON (value result)) == parseJSON (encodeJSON exactPayload))
+  check "Jeff rejects adjacent large transaction ID" (not (valid numericSchema "{\"transactionId\":900021124124121212,\"amount\":1}"))
   let path = dir ++ "/protected.txt"
   writeFile path "unchanged"
   setEnv "SCHEMA_RESPONSE" "{}"

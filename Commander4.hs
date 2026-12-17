@@ -14,7 +14,7 @@ module Commander4
   , Reply, replyText, Shortened, shortenedText, wordLimit, wordCount, Formatted, formattedText, formatName, Assessment, judgment, totalScore
   , Selection, excerpts, Excerpt, start, end, excerptText, Position, rowNumber, wordNumber, LoadedFile, loadedPath, loadedContent, FileWrite, writtenPath, writeMode, writtenBytes, WriteMode(..)
   , Completion(..), CheckOutcome(..), Check, checkName, checkOutcome, checkEvidence, ActionReport, actionStatus, actionSummary, actionChanges, actionChecks, actionBlockers, ProgramReport, programStatus, programSummary, artifacts, runInstructions, programChecks, programBlockers, Artifact, artifactPath, artifactLanguage
-  , Json(..), parseJSON, encodeJSON, decodeOutput
+  , Json(..), Scientific, parseJSON, encodeJSON, decodeOutput
   , call, answer, trim, rubric, judge, cherrypicker, format, jeff, jsonify
   , session, resume, Session, sessionId
   , Rubric, criteria, Criterion, criterion, question, importance, Importance(..), Confidence(..)
@@ -53,6 +53,7 @@ import qualified Data.Aeson.Key as K
 import qualified Data.Aeson.KeyMap as KM
 import Data.Foldable (toList)
 import qualified Data.JSON.JSONSchema as JS
+import Data.Scientific (Scientific, fromFloatDigits, toBoundedInteger)
 import Data.Aeson.Decoding.Text (textToTokens)
 import Data.Aeson.Decoding.Tokens
 import qualified Data.ByteString.Lazy as BL
@@ -665,8 +666,8 @@ readJudgedCriterion expected row =
 
 judgmentJSON :: [JudgedCriterion] -> Json
 judgmentJSON rows = JObject [("criteria", JArray [JObject (criterionFields c ++
-  [("answer",maybe JNull JBool a),("confidence",JString (confidenceName conf)),("score",JNumber (score row))]) |
-  row@(JudgedCriterion c a conf) <- rows]), ("total",JNumber (judgmentTotal rows))]
+  [("answer",maybe JNull JBool a),("confidence",JString (confidenceName conf)),("score",JNumber (fromFloatDigits (score row)))]) |
+  row@(JudgedCriterion c a conf) <- rows]), ("total",JNumber (fromFloatDigits (judgmentTotal rows)))]
 
 objectSchema :: [(String,Json)] -> Json
 objectSchema properties = JObject [("type",JString "object"),("properties",JObject properties),
@@ -692,7 +693,7 @@ criteriaSchema n judged = encodeJSON (objectSchema [("criteria",JObject
 -- Aeson's tokenizer handles JSON grammar, Unicode and escapes. We reject
 -- duplicate keys while building the public AST (Aeson Value loses duplicates).
 data Json = JObject [(String,Json)] | JArray [Json] | JString String
-          | JNumber Double | JBool Bool | JNull deriving (Eq, Show)
+          | JNumber Scientific | JBool Bool | JNull deriving (Eq, Show)
 parseJSON :: String -> Either String Json
 parseJSON source = decodeTokens (textToTokens (T.pack source)) >>= completeJSON
 completeJSON :: (Json,T.Text) -> Either String Json
@@ -702,8 +703,8 @@ decodeTokens token = case token of
   TkText content rest -> Right (JString (T.unpack content),rest)
   TkLit literal rest -> Right (case literal of LitNull -> JNull; LitTrue -> JBool True; LitFalse -> JBool False,rest)
   TkNumber number rest ->
-    let value = case number of NumInteger n -> fromInteger n; NumDecimal n -> realToFrac n; NumScientific n -> realToFrac n
-    in (JNumber value,rest) <$ require (not (isInfinite value || isNaN value)) "Non-finite JSON number"
+    let value = case number of NumInteger n -> fromInteger n; NumDecimal n -> n; NumScientific n -> n
+    in Right (JNumber value,rest)
   TkArrayOpen items -> (\(values,rest) -> (JArray values,rest)) <$> decodeArray items
   TkRecordOpen fields -> (\(values,rest) -> (JObject values,rest)) <$> decodeObject [] fields
   TkErr message -> Left message
@@ -724,7 +725,7 @@ jsonValue :: Json -> A.Value
 jsonValue (JObject fields) = A.object [(K.fromString key,jsonValue value) | (key,value) <- fields]
 jsonValue (JArray items) = A.toJSON (map jsonValue items)
 jsonValue (JString content) = A.toJSON content
-jsonValue (JNumber number) = A.toJSON number
+jsonValue (JNumber number) = A.Number number
 jsonValue (JBool boolean) = A.Bool boolean
 jsonValue JNull = A.Null
 -- Presentation only; text, toResult and exports retain the original JSON.
@@ -800,7 +801,7 @@ stringsField :: String -> Json -> Either String [String]
 stringsField key = listField key (\v -> case v of JString s -> Right s; _ -> Left "Expected text array")
 positiveInt :: Json -> Either String Int
 positiveInt (JNumber n)
-  | n >= 1 && n < fromIntegral (maxBound :: Int) && n == fromInteger (round n) = Right (round n)
+  | Just value <- toBoundedInteger n, value > 0 = Right value
 positiveInt _ = Left "Expected positive integer coordinate"
 
 selectionSchema :: String
