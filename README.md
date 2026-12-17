@@ -49,7 +49,7 @@ The explicit arguments keep the shortcut polymorphic in ordinary Haskell scripts
 | `judge rub` | `Assessment` | Inspect subject; validate rows; calculate scores |
 | `cherrypicker context` | `Selection` | Exact excerpts with validated row/word coordinates |
 | `format "markdown"` | `Formatted` | Change presentation, preserve content |
-| `jeff jsonSchema` | `Json` | Pass JSON Schema to Codex; parse response locally |
+| `jeff jsonSchema` | `Json` | Pass JSON Schema to Codex; validate response locally |
 | `jsonify` | `Json` | Infer JSON structure from text |
 | `load path` | `LoadedFile` | Local UTF-8 read; use `""` as unused input |
 | `export path` | `FileWrite` | Local write; HTML by default or format from extension |
@@ -134,7 +134,15 @@ total = sum(row scores) / N
 N includes uncertain rows. The maximum is .99. Low scores can reflect missing evidence; inspect verdicts before interpreting them.
 `rescore previous` returns `Either String (Output Assessment)` locally without calling a model.
 
-`jeff` passes the schema to Codex and parses JSON locally. Use `decodeOutput decoder output` for application-specific validation and an `Output YourType` with preserved history.
+## JSON Schema validation
+
+`jeff` checks the schema before calling Codex and validates the raw JSON response locally before returning `Output Json`. Malformed or unsupported schemas raise `ConfigurationError`; invalid responses raise `InvalidResult` with an instance path such as `#/users/0/name`. Validation also runs in compositions, after trim retries, and before file writes. No automatic schema-repair calls are made; a session remains available for an explicit correction. `validate (jeff schemaText) (toResult rawJSON)` performs the same checks without IO.
+
+Supported: draft 2020-12 object/boolean schemas, types (including nullable unions), required/additional properties, arrays and tuples, enums/constants, numeric/string/collection bounds, unique items, contains counts, dependencies, conditionals, combinations, and local JSON Pointer references through object keys. Count/length bounds must fit a nonnegative Haskell `Int`. Numbers are checked using Aeson's exact representation before conversion to the public AST.
+
+This is an explicit subset, backed by `jsonschema-0.3.0.1`, not full JSON Schema conformance. Unknown keywords, regex (`pattern`/`patternProperties`), `format`, `content*`, `unevaluated*`, remote/anchor/percent-encoded references, array-index reference paths, `$id`/`$vocabulary`/dynamic references, and other draft declarations are rejected before a model call. Constraints beside `$ref` must be expressed using `allOf` because the library ignores assertion siblings. Local reference evaluation has the library's 256-hop limit. Annotation values such as `default` and `examples` are not assertions.
+
+Use `decodeOutput decoder output` for additional application-specific validation and an `Output YourType` with preserved history.
 JSON parsing uses Aeson and rejects duplicate keys, malformed input, and non-finite numbers. The public JSON AST retains its existing `Double` numbers; use strings for exact money or large IDs.
 Action/program payloads validate model reports, not independent proof of tool success. File receipts describe actual writes and UTF-8 byte counts.
 
@@ -155,20 +163,22 @@ Origins may contain all prompts and responses; save them only where that content
 ## Setup and notebooks
 
 Requires GHC, Cabal, and an authenticated Codex CLI. GHC 9.12+ enables triple quotes; tested with 9.14.1.
-Aeson handles JSON, `toml-reader` handles TOML, and `typed-process` manages subprocess streams and cleanup. Install dependencies into a fresh local, ignored package environment:
+Aeson handles JSON, `jsonschema` validates Jeff responses, `toml-reader` handles TOML, and `typed-process` manages subprocess streams and cleanup. Install dependencies into a fresh local, ignored package environment:
 
 ```sh
-cabal install --lib aeson toml-reader typed-process stm bytestring containers text time directory filepath process --package-env .
+cabal install --lib aeson jsonschema-0.3.0.1 toml-reader typed-process stm bytestring containers text time directory filepath process --allow-newer=jsonschema:base,jsonschema:aeson --package-env .
 ghci Commander4.hs
 runghc -i. examples/Example.hs
 python3 scripts/test.py
 ```
 
-For an existing Commander4 environment that already has Aeson, add only the new packages:
+For an existing Commander4 environment, add the validator:
 
 ```sh
-cabal install --lib toml-reader typed-process stm --package-env .
+cabal install --lib jsonschema-0.3.0.1 --allow-newer=jsonschema:base,jsonschema:aeson --package-env .
 ```
+
+`--allow-newer` is scoped to the validator's older base/Aeson bounds; this combination is tested with GHC 9.14.1 and Aeson 2.3.3.0. Reinstall the notebook kernel after adding the dependency, then start a fresh kernel.
 
 For notebooks, first install JupyterLab and a working IHaskell kernel using the same GHC version:
 
@@ -200,7 +210,7 @@ For GHC 9.14, IHaskell’s `ghc-parser` must pass `supportedLanguagesAndExtensio
 The core is one file. The existing `support/Commander4Notebook.hs` only adapts display for IHaskell.
 `Commander4.ipynb` is the single notebook: practical examples for every command, followed by two Jeff website research workflows. Run cells in order; the examples share typed results and a research session.
 Examples are in `examples/`; generated files belong in ignored `results/`; compiler/test artifacts go in `.build/`.
-Validation: 104 regression/type-safety checks passed, both examples compiled, and fresh repository and live notebook kernels passed startup, triple-quote, typed-table, composition, and same-session retry checks. Tests use fake Codex processes; no real model calls were made.
+Validation: 180 regression/type-safety checks passed and both examples compiled. All 35 notebook code examples were checked with mock model responses, including both Jeff workflows. Tests cover schema preflight, nested violations, references, session recovery, trim corrections, and validation before file writes. No real model calls were made.
 
 ## Migration from executable command functions
 
@@ -219,7 +229,7 @@ Validation: 104 regression/type-safety checks passed, both examples compiled, an
 
 ## Measured refactor
 
-Core size: **1,813 → 1,203 physical lines** (33.6% reduction). This pass removes another 184 lines from the 1,387-line declarative version. The estimated 800–1,000-line target has **not** been reached. No implementation was moved to another core file.
+Core size after the original refactor: **1,813 → 1,203 physical lines** (33.6% reduction). Local Jeff schema validation adds 95 lines, bringing the core to **1,298 lines**. The estimated 800–1,000-line target has **not** been reached. No implementation was moved to another core file.
 
 Removed custom TOML parsing, composition type families, manual process worker management, repeated final decoding, stored derived scores/counts, and repeated table formatting. Constrained constructors remain hidden; unidirectional record patterns supply read-only accessors. Global mutable variables and `unsafePerformIO` uses remain zero.
 
@@ -227,4 +237,4 @@ The remaining size includes domain validation, JSON schemas and duplicate-key re
 
 Following [spec4’s Haskell style](https://github.com/fatmahalqaisi-code/spec4/blob/main/flow/step_5.implementation.hs.yaml), domain logic and prompt generation are pure, configuration is explicit, and pure/IO code is separated. This is not full spec4 conformance: resource-management IO helpers remain private, some local helpers remain, and the existing Haskell regression suite is retained. No Lean specification or verification-agent workflow is claimed.
 
-Measured with `o200k_base`: **16,833 tokens**, **9,833 above** spec4’s 7,000-token cap. The explicit project decision is to retain one core file and all functionality and report this overage.
+Measured with `o200k_base`: **18,396 tokens**, **11,396 above** spec4’s 7,000-token cap. The explicit project decision is to retain one core file and all functionality and report this overage.

@@ -50,6 +50,9 @@ import Text.Read (readMaybe)
 
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as K
+import qualified Data.Aeson.KeyMap as KM
+import Data.Foldable (toList)
+import qualified Data.JSON.JSONSchema as JS
 import Data.Aeson.Decoding.Text (textToTokens)
 import Data.Aeson.Decoding.Tokens
 import qualified Data.ByteString.Lazy as BL
@@ -264,7 +267,7 @@ schema c = case c of
   Rubric (Count n) -> pure (Just (criteriaSchema n False))
   Judge r -> pure (Just (criteriaSchema (length (criteria (value r))) True))
   Pick _ -> pure (Just selectionSchema)
-  Jeff s -> parseJSON (text s) >> pure (Just (text s))
+  Jeff s -> checkedSchema (text s) >> pure (Just (text s))
   Act -> pure (Just (encodeJSON (objectSchema (reportFields ++ [("changes",arraySchema stringSchema)]))))
   Make -> pure (Just (encodeJSON (objectSchema (reportFields ++ [("artifacts",arraySchema (objectSchema [("path",stringSchema),("language",stringSchema)])),("run",arraySchema stringSchema)]))))
   Together a b -> mergeSchemas <$> schema a <*> schema b >>= id
@@ -283,7 +286,7 @@ validate c r = case c of
   Judge rub -> readAssessment (criteria (value rub)) r
   Pick context -> readSelection (text context) r
   FormatAs target -> if all isSpace target then Left "format requires a target format" else Right (Formatted (text r) target)
-  Jeff _ -> parseJSON (text r)
+  Jeff s -> validateSchemaValue (text s) (text r)
   Jsonify -> parseJSON (text r)
   Act -> readAction r
   Make -> readProgram r
@@ -296,6 +299,98 @@ validate c r = case c of
   InSession _ a -> validate a r
   Edit {} -> Left "File edit requires preparation through run"
   Invalid e -> Left e
+
+-- Schema checks and instance validation are pure; no reference fetching.
+checkedSchema :: String -> Either String A.Value
+checkedSchema source = do
+  _ <- parseJSON source
+  document <- A.eitherDecodeStrict' (TE.encodeUtf8 (T.pack source))
+  schemaNode document [] "#" document
+  pure document
+
+validateSchemaValue :: String -> String -> Either String Json
+validateSchemaValue source raw = do
+  spec <- checkedSchema source
+  payload <- parseJSON raw
+  instanceValue <- A.eitherDecodeStrict' (TE.encodeUtf8 (T.pack raw))
+  let errors = JS.validateWithErrors spec instanceValue
+      describe e = pointer (JS.error_path e) ++ ": " ++ T.unpack (JS.error_message e)
+  payload <$ require (null errors) ("JSON Schema validation failed: " ++ intercalate "; " (map describe errors))
+
+pointer :: [T.Text] -> String
+pointer = ("#" ++) . concatMap (("/" ++) . concatMap escape . T.unpack)
+  where escape '~' = "~0"; escape '/' = "~1"; escape c = [c]
+
+-- Fail closed: reject unsupported keywords and malformed subschemas before Codex.
+-- The library ignores $ref siblings, so only definitions/annotations may accompany $ref.
+schemaNode :: A.Value -> [String] -> String -> A.Value -> Either String ()
+schemaNode _ _ _ (A.Bool _) = Right ()
+schemaNode root refs path (A.Object fields) = do
+  let entries = [(K.toString k,v) | (k,v) <- KM.toList fields]
+      at key = path ++ drop 1 (pointer [T.pack key])
+      child key = schemaNode root refs (at key)
+      bad key = Left (at key ++ ": invalid or unsupported schema keyword/value")
+      string (A.String _) = True; string _ = False
+      boolean (A.Bool _) = True; boolean _ = False
+      nonnegative v = case A.fromJSON v :: A.Result Int of A.Success n -> n >= 0; _ -> False
+      typed (A.String t) = T.unpack t `elem` words "object array string number integer boolean null"
+      typed _ = False
+      strings v = case v of A.Array xs -> all string xs && length (nub (toList xs)) == length xs; _ -> False
+      annotation k = k `elem` words "title description $comment default examples deprecated readOnly writeOnly"
+      check (key,v) = case key of
+        "$schema" -> require (v == A.String (T.pack "https://json-schema.org/draft/2020-12/schema")) (at key ++ ": only draft 2020-12 is supported")
+        "$ref" -> case v of
+          A.String ref -> do
+            let target = T.unpack ref
+            resolved <- schemaReference root target
+            when (target `notElem` refs) (schemaNode root (target:refs) target resolved)
+          _ -> bad key
+        "type" -> require (typed v || case v of A.Array xs -> not (null xs) && all typed xs && length (nub (toList xs)) == length xs; _ -> False) (at key ++ ": invalid type")
+        "enum" -> case v of A.Array xs -> require (not (null xs) && length (nub (toList xs)) == length xs) (at key ++ ": enum must be nonempty and unique"); _ -> bad key
+        "const" -> Right ()
+        "required" -> require (strings v) (at key ++ ": expected unique property names")
+        "uniqueItems" -> require (boolean v) (at key ++ ": expected boolean")
+        _ | key `elem` words "properties $defs definitions dependentSchemas" -> case v of
+              A.Object children -> mapM_ (\(k,s) -> schemaNode root refs (at key ++ drop 1 (pointer [K.toText k])) s) (KM.toList children)
+              _ -> bad key
+          | key == "dependentRequired" -> case v of
+              A.Object children -> require (all strings children) (at key ++ ": expected arrays of unique property names")
+              _ -> bad key
+          | key `elem` words "items additionalProperties propertyNames contains not if then else" -> child key v
+          | key `elem` words "allOf anyOf oneOf prefixItems" -> case v of
+              A.Array xs | not (null xs) -> mapM_ (\(i,s) -> schemaNode root refs (at key ++ "/" ++ show i) s) (zip [0::Int ..] (toList xs))
+              _ -> bad key
+          | key `elem` words "minLength maxLength minItems maxItems minProperties maxProperties minContains maxContains" -> require (nonnegative v) (at key ++ ": expected a nonnegative machine-sized integer")
+          | key `elem` words "minimum maximum exclusiveMinimum exclusiveMaximum multipleOf" -> case v of
+              A.Number n -> require (key /= "multipleOf" || n > 0) (at key ++ ": multipleOf must be positive")
+              _ -> bad key
+          | key `elem` words "title description $comment" -> require (string v) (at key ++ ": expected string")
+          | key `elem` words "deprecated readOnly writeOnly" -> require (boolean v) (at key ++ ": expected boolean")
+          | key == "default" -> Right ()
+          | key == "examples" -> case v of A.Array _ -> Right (); _ -> bad key
+          | otherwise -> bad key
+  when (KM.member (K.fromString "$ref") fields) $
+    require (all (\(k,_) -> k `elem` ["$ref","$defs","definitions","$schema"] || annotation k) entries)
+      (path ++ ": put constraints beside a $ref in allOf instead")
+  mapM_ check entries
+schemaNode _ _ path _ = Left (path ++ ": schema must be an object or boolean")
+
+schemaReference :: A.Value -> String -> Either String A.Value
+schemaReference root "#" = Right root
+schemaReference root ref@('#':'/':rest) = foldM descend root (split rest)
+  where
+    split s = case break (=='/') s of (a,[]) -> [a]; (a,_:b) -> a : split b
+    unescape [] = Right []
+    unescape ('~':'0':xs) = ('~':) <$> unescape xs
+    unescape ('~':'1':xs) = ('/':) <$> unescape xs
+    unescape ('~':_) = Left ("Invalid JSON Pointer: " ++ ref)
+    unescape ('%':_) = Left ("Percent-encoded references are unsupported: " ++ ref)
+    unescape (x:xs) = (x:) <$> unescape xs
+    descend (A.Object fields) segment = do
+      key <- K.fromString <$> unescape segment
+      maybe (Left ("Unresolved reference: " ++ ref)) Right (KM.lookup key fields)
+    descend _ _ = Left ("Reference must point through object keys: " ++ ref)
+schemaReference _ ref = Left ("Only local JSON Pointer references are supported: " ++ ref)
 
 readAssessment :: [Criterion] -> Result -> Either String Assessment
 readAssessment rows r = Assessment <$> readJudgment rows r

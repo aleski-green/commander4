@@ -13,7 +13,7 @@ env.pop('GHC_ENVIRONMENT', None)
 for tool in ['ghc', 'runghc', 'python3']:
     if not shutil.which(tool):
         raise SystemExit(f'Required executable not found: {tool}')
-for name in ['Core', 'Payloads', 'Sessions']:
+for name in ['Core', 'Payloads', 'Sessions', 'Schema']:
     subprocess.run(['runghc', '-i.', f'tests/{name}.hs'], cwd=root, env=env, check=True)
 for name in ['Example', 'TypedOutputs']:
     target = build / name

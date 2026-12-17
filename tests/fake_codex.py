@@ -41,6 +41,8 @@ elif mode=='bad-report': value={'status':'imagined','summary':'Done','changes':[
 elif mode=='trim': value='Keep complete sentences.' if 'resume' in args else 'This complete sentence is much too long and needs a careful rewrite.'
 else: value='A complete reply.'
 answer=json.dumps(value,ensure_ascii=False) if isinstance(value,dict) else value
+if mode=='schema': answer=os.environ['SCHEMA_RESPONSE']
+if mode=='schema-trim': answer='{}' if 'resume' in args else '{"name": "This response needs a shorter wording"}'
 if mode=='invalid-json': answer='{"answer":true,"answer":false}'
 if '--output-schema' in args: json.loads(Path(args[args.index('--output-schema')+1]).read_text())
 with (root/'calls.jsonl').open('a') as f:f.write(json.dumps({'args':args,'prompt':prompt,'sid':sid})+'\n')
