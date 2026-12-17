@@ -2,6 +2,9 @@
 """Register Commander4 using an existing, working IHaskell installation."""
 import argparse
 import json
+import os
+import re
+import subprocess
 from pathlib import Path
 from jupyter_client.kernelspec import KernelSpecManager
 
@@ -22,16 +25,42 @@ def main():
     (root / 'results').mkdir(exist_ok=True)
     startup = build / 'commander4-startup.hs'
     # Jupyter starts these root-level notebooks with the repository as cwd.
-    # Aeson's package DB comes from the local Cabal environment; retain the
-    # base kernel's IHaskell environment and expose only the needed library.
+    # IHaskell cannot apply :set -package at runtime. Expose dependencies before
+    # GHC starts, retaining the base kernel's own package IDs and package DBs.
     environments = list(root.glob('.ghc.environment.*'))
     if not environments:
         parser.error('Install dependencies first: see README.md (cabal install --lib ... --package-env .).')
-    dbs = [line.split(' ', 1)[1] for line in environments[0].read_text().splitlines()
-           if line.startswith('package-db ')]
-    package_flags = ''.join(':set -package-db ' + json.dumps(str((root / db).resolve())) + '\n' for db in dbs)
-    package_flags += ':set -package aeson\n'
-    startup.write_text(package_flags + ':set -odir .build/notebook -hidir .build/notebook\n'
+    base_environment = base.env.get('GHC_ENVIRONMENT', os.environ.get('GHC_ENVIRONMENT'))
+    sources = ([Path(base_environment)] if base_environment and Path(base_environment).is_file() else []) + environments[:1]
+    databases, packages = [], []
+    for source in sources:
+        for line in source.read_text().splitlines():
+            if line.startswith('package-db '):
+                line = 'package-db ' + str((source.parent / line.split(' ', 1)[1]).resolve())
+            target = packages if line.startswith('package-id ') else databases
+            if line and not line.startswith('--') and line not in target:
+                target.append(line)
+    # A working kernel and this project can use different builds of the same
+    # package. Expose only one per name; the project's direct versions win.
+    database_args = [[]] + [['--package-db', line.split(' ', 1)[1]]
+                            for line in databases if line.startswith('package-db ')]
+    dump = '\n---\n'.join(subprocess.check_output(['ghc-pkg', 'dump', *args], text=True)
+                            for args in database_args)
+    package_names = {}
+    for block in dump.split('---'):
+        name = re.search(r'^name:\s*(\S+)', block, re.M)
+        unit = re.search(r'^id:\s*(\S+)', block, re.M)
+        if name and unit:
+            package_names[unit.group(1)] = name.group(1)
+    selected = {}
+    for line in packages:
+        unit = line.split(' ', 1)[1]
+        if unit not in package_names:
+            parser.error('Package is not available to this GHC: ' + unit)
+        selected[package_names[unit]] = line
+    environment = build / 'commander4.ghc.environment'
+    environment.write_text('\n'.join(databases + list(selected.values())) + '\n')
+    startup.write_text(':set -odir .build/notebook -hidir .build/notebook\n'
                        ':load Commander4.hs support/Commander4Notebook.hs\n'
                        'import Commander4Notebook\n'
                        'cfg <- enableNotebookOutput\n'
@@ -44,7 +73,8 @@ def main():
         elif not arg.startswith('--conf='):
             argv.append(arg)
     env = dict(base.env)
-    env.update(COMMANDER4_PROMPTS=str(root / 'prompts.toml'),
+    env.update(GHC_ENVIRONMENT=str(environment),
+               COMMANDER4_PROMPTS=str(root / 'prompts.toml'),
                COMMANDER4_SOURCE=str(root / 'Commander4.hs'))
     spec = {'argv': argv + ['--conf', str(startup)],
             'display_name': 'Haskell · Commander4', 'language': 'haskell',

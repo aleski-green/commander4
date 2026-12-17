@@ -21,7 +21,7 @@ main = do
  do
   chat <- session
   before <- length <$> logs
-  let brief = resume chat <+> trim 3 <+> format "markdown"
+  let brief = inSession chat (format "markdown" <+> trim 3)
   built <- length <$> logs
   check "building has no model calls" (before==built)
   sid0 <- sessionId chat
@@ -42,7 +42,7 @@ main = do
   mode "normal"
   r3 <- run cfg (resume chat) "Continue after correction"
   check "plain resume retains correction history" ("trim-retry" `isInfixOf` show(origin r3))
-  let extended = brief <+> "Be direct."
+  let extended = brief <+> instruction "Be direct."
   extendedResult <- run cfg extended (toResult "Short followup")
   check "text instructions preserve payload" (formatName(value extendedResult)=="markdown")
   let same = resume chat <+> resume chat
@@ -54,7 +54,7 @@ main = do
   after <- length <$> logs
   check "different sessions rejected before calling Codex" (either (const True) (const False) bad && before==after)
   failing <- session
-  let limit = resume failing <+> trim 3
+  let limit = inSession failing (trim 3)
   mode "exhaust"
   bad <- try(run cfg limit (toResult "Long")) :: IO(Either CommanderError (Output Shortened))
   kept <- sessionId failing
@@ -64,7 +64,7 @@ main = do
   kept2 <- sessionId failing
   check "next resume uses session retained after failure" (kept==kept2)
   mode "rubric"
-  let typed = resume chat <+> rubric 2 <+> format "markdown"
+  let typed = inSession chat (rubric 2 <+> format "markdown")
   typedResult <- run cfg typed (toResult "Rubric task")
   check "structured combined session validates and renders" (length(criteria(value typedResult))==2 && "| criteria |" `isInfixOf` resultMarkdown typedResult)
   mode "normal"
@@ -73,7 +73,7 @@ main = do
   mode "website-text"
   page <- run cfg (resume webChat) "Open the website and extract its visible text."
   fetchedSession <- sessionId webChat
-  let pick = resume webChat <+> cherrypicker page
+  let pick = inSession webChat (cherrypicker page)
   mode "website-pick"
   evid <- run cfg pick (toResult "Evidence of teamwork or workflow automation")
   pickedSession <- sessionId webChat

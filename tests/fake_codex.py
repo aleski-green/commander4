@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
 import sys, os, json
 from pathlib import Path
-args=sys.argv[1:]; prompt=sys.stdin.read()
+args=sys.argv[1:]
 root=Path(os.environ['SIMPLE_TEST_DIR']); root.mkdir(exist_ok=True)
 mode=os.environ.get('SIMPLE_MODE','normal')
+if mode=='large-transport':
+    print('progress ' * 40000, flush=True)
+    print('diagnostic ' * 40000, file=sys.stderr, flush=True)
+prompt=sys.stdin.read()
+if mode=='process-failure':
+    print(json.dumps({'type':'error','message':'transport event'}))
+    print('transport stderr', file=sys.stderr)
+    sys.exit(7)
 state=root/'state.json'
 previous=json.loads(state.read_text()) if state.exists() else {'counter':0}
 if 'resume' in args:
@@ -36,6 +44,8 @@ answer=json.dumps(value,ensure_ascii=False) if isinstance(value,dict) else value
 if mode=='invalid-json': answer='{"answer":true,"answer":false}'
 if '--output-schema' in args: json.loads(Path(args[args.index('--output-schema')+1]).read_text())
 with (root/'calls.jsonl').open('a') as f:f.write(json.dumps({'args':args,'prompt':prompt,'sid':sid})+'\n')
-Path(args[args.index('--output-last-message')+1]).write_text(answer)
+Path(args[args.index('--output-last-message')+1]).write_text('' if mode=='missing-final' else answer)
 print(json.dumps({'type':'thread.started','thread_id':sid}))
 print('hidden progress',file=sys.stderr)
+
+if mode=='conflicting-session': print(json.dumps({'type':'thread.started','thread_id':'different-session'}))

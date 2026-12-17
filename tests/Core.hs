@@ -5,6 +5,7 @@ import Control.Monad
 import Data.List (isInfixOf)
 import System.Environment
 import System.Directory hiding (executable)
+import System.Timeout (timeout)
 
 assertC label yes = unless yes (error label) >> putStrLn ("PASS: " ++ label)
 reject label action = do
@@ -67,7 +68,7 @@ main = do
     mode "normal"
     let c = call <+> trim 20 <+> format "markdown"
     _ <- run cfg c (toResult "task")
-    assertC "text concatenation" (text ("a" <+> "b")=="a\nb")
+    assertC "text concatenation" (text (joinText "a" "b")=="a\nb")
     writeFile (dir++"/input.txt") "loaded without a model"
     before <- length <$> logs; loaded <- run cfg (load (dir++"/input.txt")) ""; after <- length <$> logs
     assertC "load is local" (before==after && text loaded=="loaded without a model")
@@ -84,4 +85,31 @@ main = do
     bypassed <- run (configure defaults {sandbox=Just "read-only"} cfg) (yolo (call <+> trim 100)) "hello"
     let argv = concatMap arguments (origin bypassed)
     assertC "declarative yolo sets bypass and removes sandbox conflict" ("--dangerously-bypass-approvals-and-sandbox" `elem` argv && "--sandbox" `notElem` argv)
+  -- Parser replacement must retain strict configuration checks.
+  let checkConfig label body = writeFile (dir++"/settings.toml") body >> reject label (loadConfig (dir++"/settings.toml"))
+  checkConfig "TOML duplicate keys rejected" "[defaults]\nmodel='one'\nmodel='two'\n"
+  checkConfig "TOML unknown keys rejected" "[defaults]\nmodle='typo'\n"
+  checkConfig "TOML unknown command rejected" "[commands.critic]\nprompt='old command'\n"
+  checkConfig "TOML wrong type rejected" "[defaults]\nstream='yes'\n"
+  checkConfig "TOML mixed argv rejected" "[defaults]\nargs=['ok', 4]\n"
+  writeFile (dir++"/settings.toml") "[commands.trim]\nprompt=\"\"\"Shorten λ to {{words}} words.\\n{{input}}\"\"\"\nargs=[\"-c\", \"web_search=\\\"live\\\"\"]\n"
+  parsed <- loadConfig (dir++"/settings.toml")
+  assertC "TOML multiline Unicode and escapes" (prompt parsed (trim 3) "hello" == Right "Shorten λ to 3 words.\nhello")
+  mode "answer-true"
+  let leftTyped :: Command Reply
+      leftTyped = call <+> answer
+  leftOutput <- run cfg leftTyped "yes?"
+  assertC "composition keeps left payload" (replyText (value leftOutput) == text leftOutput)
+  mode "bad-answer"
+  reject "right component still validates" (run cfg leftTyped "bad")
+  mode "large-transport"
+  large <- timeout 10000000 (run cfg call (replicate 300000 'x'))
+  assertC "large stdin and concurrent output do not deadlock" (maybe False ((== "A complete reply.") . text) large)
+  mode "process-failure"
+  failure <- try (run cfg call "fail") :: IO (Either CommanderError (Output Reply))
+  assertC "failure preserves stderr and JSON event diagnostics" (case failure of Left (ExecutionError _ _ 7 detail) -> "transport stderr" `isInfixOf` detail && "transport event" `isInfixOf` detail; _ -> False)
+  mode "conflicting-session"
+  reject "conflicting reported session IDs rejected" (run cfg call "bad session")
+  mode "missing-final"
+  reject "successful process without final answer rejected" (run cfg call "empty")
   putStrLn "TYPED_CORE_OK"

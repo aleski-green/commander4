@@ -63,13 +63,13 @@ Saved origin files from the previous API remain compatible.
 
 ```haskell
 chat <- session
-let briefChat = resume chat <+> trim 100
+let briefChat = inSession chat (trim 100)
 run cfg briefChat "Remember: we are making a reading tracker."
 run cfg briefChat "Compare the storage options."
 ```
 
 `<+>` combines instructions into **one initial model call**. `let` builds a command; `<-` binds an executed result.
-Text modifiers preserve a structured payload; otherwise the rightmost command supplies the type.
+`a <+> b` keeps the **left command’s output type** and validates both instructions. Use `inSession chat command` to retain that type in a conversation. Add prompt text with `command <+> instruction "Be direct."`; join inputs with `joinText first second`.
 Conflicting schemas or different session handles fail before a model call.
 All component validators run before file writes. Very small trim limits may be incompatible with a full JSON structure.
 Local `load` and `export` are separate operations, not prompt instructions.
@@ -81,7 +81,7 @@ A session serializes its turns and retains completed turns even if validation or
 Explicit configuration applies on each run; the session retains its working directory and conversation history. Kernel restart loses in-memory handles.
 
 ```haskell
-"first" <+> "second"                         -- Result joined with newline
+joinText "first" "second"                         -- Result joined with newline
 "hello " ++ "world"                         -- ordinary String
 run cfg (trim 100) input >>= run cfg (format "markdown") -- two calls
 ```
@@ -94,7 +94,7 @@ Use `text result` with ordinary Haskell string functions; use `decorate f result
 ```haskell
 webChat <- session
 page <- run cfg (resume webChat) "Open https://sapiens4.ai/. Find evidence of teamwork or workflow automation. Use web search if needed. Return brief exact quotes with source URLs, at most 25 quoted words per source."
-let pick = resume webChat <+> cherrypicker page
+let pick = inSession webChat (cherrypicker page)
 evid <- run cfg pick "Evidence of teamwork or workflow automation"
 evid
 ```
@@ -141,20 +141,26 @@ run cfg (yolo act) "Do the authorized task"
 ```
 
 Precedence: global TOML settings, command settings, explicit `configure` overrides. Options are immutable; independent configs cannot interfere.
-Extra CLI arguments are argv entries, never shell fragments. CLI progress and system logs stay hidden; failures retain diagnostics.
+Extra CLI arguments are argv entries, never shell fragments. CLI progress and system logs stay hidden; failures retain diagnostics. `typed-process` drains stdin/stdout/stderr concurrently; stdout and stderr are buffered in memory until the process exits.
 Use `try`/`catch` with `CommanderError` at application boundaries. File updates check for concurrent changes before atomic replacement.
 Origins may contain all prompts and responses; save them only where that content should be stored.
 
 ## Setup and notebooks
 
 Requires GHC, Cabal, and an authenticated Codex CLI. GHC 9.12+ enables triple quotes; tested with 9.14.1.
-Aeson is the one additional core library, replacing the handwritten JSON parser. Install dependencies into a local, ignored package environment:
+Aeson handles JSON, `toml-reader` handles TOML, and `typed-process` manages subprocess streams and cleanup. Install dependencies into a fresh local, ignored package environment:
 
 ```sh
-cabal install --lib aeson bytestring containers text time directory filepath process parsec --package-env .
+cabal install --lib aeson toml-reader typed-process stm bytestring containers text time directory filepath process --package-env .
 ghci Commander4.hs
 runghc -i. examples/Example.hs
 python3 scripts/test.py
+```
+
+For an existing Commander4 environment that already has Aeson, add only the new packages:
+
+```sh
+cabal install --lib toml-reader typed-process stm --package-env .
 ```
 
 For notebooks, first install JupyterLab and a working IHaskell kernel using the same GHC version:
@@ -165,7 +171,7 @@ python3 scripts/install_kernel.py --base-kernel haskell
 python3 -m jupyterlab Commander4-Playground.ipynb
 ```
 
-The installer reuses IHaskell, exposes the locally installed Aeson package, and loads Commander4, Markdown display, triple quotes, and an explicit quiet `cfg` binding.
+The installer reuses IHaskell, exposes the locally installed core libraries, and loads Commander4, Markdown display, triple quotes, and an explicit quiet `cfg` binding.
 Model commands return values for rich display; intermediate bound results remain silent.
 After changing templates: `cfg <- enableNotebookOutput`. After changing Haskell: reload and bind `cfg` again.
 
@@ -177,10 +183,12 @@ let input = """
 run cfg call input
 ```
 
+For GHC 9.14, IHaskell’s `ghc-parser` must pass `supportedLanguagesAndExtensions (platformArchOS (targetPlatform flags))` to `getOptions`; an empty list rejects valid LANGUAGE pragmas. The local IHaskell build has this compatibility fix.
+
 The core is one file. The existing `support/Commander4Notebook.hs` only adapts display for IHaskell.
 `Commander4.ipynb` has every command; `Commander4-Playground.ipynb` is the working notebook.
 Examples are in `examples/`; generated files belong in ignored `results/`; compiler/test artifacts go in `.build/`.
-Tests use fake Codex processes and compile examples without making model calls.
+Validation: 104 regression/type-safety checks passed, both examples compiled, and fresh repository and live notebook kernels passed startup, triple-quote, typed-table, composition, and same-session retry checks. Tests use fake Codex processes; no real model calls were made.
 
 ## Migration from executable command functions
 
@@ -192,8 +200,19 @@ Tests use fake Codex processes and compile examples without making model calls.
 - `withOptions opts action` → `run (configure opts cfg) command input`
 - `using path action` → `cfg <- loadConfig path`, then `run cfg ...`
 - `quiet action` / `refined action` → execute with `quiet cfg`, display the final value
+- `resume chat <+> rubric n` → `inSession chat (rubric n)` to keep `Rubric` as the payload
+- `command <+> "extra text"` → `command <+> instruction "extra text"`
+- `first <+> second` for text → `joinText first second`
 - `setResultPrinter` is removed; presentation belongs to the caller or notebook adapter.
 
 ## Measured refactor
 
-Core size: 1,813 → 1388 physical lines (23.4% reduction). The estimated 800–1,000-line target was not reached. Global mutable variables: 4 → 0. `unsafePerformIO` uses: 4 → 0. The core remains one file; validators, process transport, history, and file protections remain in that file.
+Core size: **1,813 → 1,203 physical lines** (33.6% reduction). This pass removes another 184 lines from the 1,387-line declarative version. The estimated 800–1,000-line target has **not** been reached. No implementation was moved to another core file.
+
+Removed custom TOML parsing, composition type families, manual process worker management, repeated final decoding, stored derived scores/counts, and repeated table formatting. Constrained constructors remain hidden; unidirectional record patterns supply read-only accessors. Global mutable variables and `unsafePerformIO` uses remain zero.
+
+The remaining size includes domain validation, JSON schemas and duplicate-key rejection, session/retry handling, argument normalization, file concurrency checks, provenance, and offline HTML highlighting. Further removal of these features would change the functionality; a smaller design would need a separate review rather than formatting compression.
+
+Following [spec4’s Haskell style](https://github.com/fatmahalqaisi-code/spec4/blob/main/flow/step_5.implementation.hs.yaml), domain logic and prompt generation are pure, configuration is explicit, and pure/IO code is separated. This is not full spec4 conformance: resource-management IO helpers remain private, some local helpers remain, and the existing Haskell regression suite is retained. No Lean specification or verification-agent workflow is claimed.
+
+Measured with `o200k_base`: **16,833 tokens**, **9,833 above** spec4’s 7,000-token cap. The explicit project decision is to retain one core file and all functionality and report this overage.
