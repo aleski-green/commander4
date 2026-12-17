@@ -1,4 +1,4 @@
-# Local model output and provenance
+# Generated results stay local; examples/ and support/ remain tracked
 /results/
 *.origin
 # Haskell build products

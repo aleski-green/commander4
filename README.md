@@ -126,7 +126,7 @@ let runcmd command input = run cfg command input
 
 Use `saveOrigin path result` / `loadOrigin path` to persist history, `history result` to inspect it, and `decorate f result` to transform text while preserving origins. Saved history can contain prompts and responses.
 
-Examples live in `examples/`, generated files in `results/`, notebook support in `support/`, and build/test artifacts in `.build/`.
+Examples live in `examples/`, generated files in `results/` (local only; ignored by Git), notebook support in `support/`, and build/test artifacts in `.build/`.
 
 ## Tests
 
