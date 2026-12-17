@@ -14,7 +14,7 @@ module Commander4
   , Reply, replyText, Shortened, shortenedText, wordLimit, wordCount, Formatted, formattedText, formatName, Assessment, judgment, totalScore
   , Selection, excerpts, Excerpt, start, end, excerptText, Position, rowNumber, wordNumber, LoadedFile, loadedPath, loadedContent, FileWrite, writtenPath, writeMode, writtenBytes, WriteMode(..)
   , Completion(..), CheckOutcome(..), Check, checkName, checkOutcome, checkEvidence, ActionReport, actionStatus, actionSummary, actionChanges, actionChecks, actionBlockers, ProgramReport, programStatus, programSummary, artifacts, runInstructions, programChecks, programBlockers, Artifact, artifactPath, artifactLanguage
-  , Json(..), Scientific, parseJSON, encodeJSON, decodeOutput
+  , Json(..), Scientific, parseJSON, encodeJSON, decodeOutput, schemaFromExample
   , call, answer, trim, rubric, judge, cherrypicker, format, jeff, jsonify
   , session, resume, Session, sessionId
   , Rubric, criteria, Criterion, criterion, question, importance, Importance(..), Confidence(..)
@@ -677,6 +677,29 @@ objectSchema properties = JObject [("type",JString "object"),("properties",JObje
 
 stringSchema :: Json
 stringSchema = JObject [("type",JString "string")]
+
+-- | Infer an object schema from its JSON representation, without a model call.
+-- All observed fields are required. This does not derive a Haskell type's schema:
+-- optionality, integer restrictions and unseen constructors need an explicit schema.
+schemaFromExample :: A.ToJSON a => a -> Either String Json
+schemaFromExample example = case A.toJSON example of
+  value@(A.Object _) -> infer value
+  _ -> Left "schemaFromExample: Codex requires an object at the root"
+  where
+    infer (A.Object fields) = objectSchema <$> traverse property (KM.toList fields)
+    infer (A.String _) = Right stringSchema
+    infer (A.Bool _) = Right (JObject [("type",JString "boolean")])
+    infer (A.Number _) = Right (JObject [("type",JString "number")])
+    infer A.Null = Left "schemaFromExample: null needs an explicit schema"
+    infer (A.Array values) = do
+      items <- nub <$> traverse infer (toList values)
+      case items of
+        [item] -> Right (arraySchema item)
+        [] -> Left "schemaFromExample: empty array needs an explicit item schema"
+        _ -> Left "schemaFromExample: differing array item shapes need an explicit schema"
+    property (key,value) = case infer value of
+      Left err -> Left (K.toString key ++ ": " ++ err)
+      Right item -> Right (K.toString key,item)
 
 enumSchema :: [String] -> Json
 enumSchema xs = JObject [("type",JString "string"),("enum",JArray (map JString xs))]

@@ -1,5 +1,10 @@
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE DeriveAnyClass #-}
 import Commander4
+import qualified Data.Aeson.Key as AK
+import qualified Data.Aeson as A
+import GHC.Generics (Generic)
 import Control.Exception
 import Control.Monad
 import Data.List (isInfixOf)
@@ -18,6 +23,11 @@ decodeProject (JObject fields) = case lookup "name" fields of
   Just (JString name) | not (null name) -> Right (Project name)
   _ -> Left "Expected project name"
 decodeProject _ = Left "Expected project object"
+
+data SampleAction = SampleAction { label :: String, isDemo :: Bool }
+  deriving (Show, Generic, A.ToJSON)
+data SampleWebsite = SampleWebsite { url :: String, primaryAction :: SampleAction, tags :: [String] }
+  deriving (Show, Generic, A.ToJSON)
 
 main = do
   root <- getCurrentDirectory
@@ -47,6 +57,23 @@ main = do
     j <- run cfg jsonify "project"
     j2 <- run cfg (jeff schema) "project"
     check "JSON commands return ASTs" (value j==value j2 && value j==JObject [("name",JString "Reading Tracker"),("active",JBool True)])
+    inferred <- either fail pure (schemaFromExample (A.object [(AK.fromString "name", A.toJSON ("Example" :: String)), (AK.fromString "active", A.Bool False)]))
+    inferredResult <- run cfg (jeff inferred) "project"
+    check "inferred schema works through codex output-schema" (value inferredResult == value j)
+    nested <- either fail pure (schemaFromExample (SampleWebsite "https://example.test/" (SampleAction "Book a demo" True) ["marketing"]))
+    let accepts source = either (const False) (const True) (validate (jeff nested) (toResult source))
+    check "inferred nested record accepts different values and empty result arrays" (accepts "{\"url\":\"https://other.test/\",\"primaryAction\":{\"label\":\"Download\",\"isDemo\":false},\"tags\":[]}")
+    check "inferred schema enforces nested boolean" (not (accepts "{\"url\":\"x\",\"primaryAction\":{\"label\":\"Demo\",\"isDemo\":\"yes\"},\"tags\":[\"x\"]}"))
+    check "inferred schema requires observed fields" (not (accepts "{\"url\":\"x\",\"primaryAction\":{\"label\":\"Demo\"},\"tags\":[]}"))
+    check "inferred schema rejects extra nested fields" (not (accepts "{\"url\":\"x\",\"primaryAction\":{\"label\":\"Demo\",\"isDemo\":true,\"extra\":1},\"tags\":[]}"))
+    check "inferred schema enforces array items" (not (accepts "{\"url\":\"x\",\"primaryAction\":{\"label\":\"Demo\",\"isDemo\":true},\"tags\":[1]}"))
+    let fromJSON source = case A.eitherDecodeStrict' (BS.pack (map (fromIntegral . fromEnum) source)) :: Either String A.Value of
+          Left err -> Left err
+          Right value -> schemaFromExample value
+    forM_ [("null", "{\"x\":null}"), ("empty array", "{\"x\":[]}"), ("mixed array", "{\"x\":[true,\"yes\"]}"), ("different object shapes", "{\"x\":[{\"a\":true},{\"b\":true}]}"), ("non-object root", "42")] $ \(label,source) ->
+      check ("schema inference rejects ambiguous " ++ label) (either (const True) (const False) (fromJSON source))
+    numeric <- either fail pure (fromJSON "{\"numbers\":[900021124124121213,0.25]}")
+    check "inferred numbers stay general and exact" (either (const False) (const True) (validate (jeff numeric) (toResult "{\"numbers\":[0.1234567890123456789,1e400]}")))
     case decodeOutput decodeProject j of
       Left err -> error err
       Right typed -> check "domain ADT decoding keeps provenance" (value typed==Project "Reading Tracker" && origin typed==origin j)

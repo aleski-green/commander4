@@ -28,24 +28,3 @@ Design a small website-review structure with headline (text), hasDemoCTA (boolea
 json_schema = '''
 Turn this structure into JSON Schema. Use type, properties, required, and additionalProperties false. All fields are required. Return only the schema.
 '''
-
-# Matches the three Haskell records in the first Jeff example.
-website_brief_schema = '''
-{
-  "type": "object",
-  "properties": {
-    "offering": {
-      "type": "object",
-      "properties": {"productName": {"type": "string"}, "audience": {"type": "string"}},
-      "required": ["productName", "audience"], "additionalProperties": false
-    },
-    "primaryAction": {
-      "type": "object",
-      "properties": {"label": {"type": "string"}, "isDemo": {"type": "boolean"}},
-      "required": ["label", "isDemo"], "additionalProperties": false
-    },
-    "url": {"type": "string"}
-  },
-  "required": ["offering", "primaryAction", "url"], "additionalProperties": false
-}
-'''

@@ -34,7 +34,7 @@ python3 -m jupyterlab Commander4.ipynb
 
 The notebook loads Commander4, `cfg`, `runcmd`, Markdown rendering, and triple quotes automatically. Run cells in order with **Shift+Enter**. Reinstall the kernel after changing dependencies; restart it after changing the module. Restarting clears variables and session handles.
 
-For GHC 9.14, IHaskell's `ghc-parser` must pass `supportedLanguagesAndExtensions (platformArchOS (targetPlatform flags))` to `getOptions`, rather than `[]`. The local build includes this fix.
+For GHC 9.14, IHaskell's `ghc-parser` must pass `supportedLanguagesAndExtensions (platformArchOS (targetPlatform flags))` to `getOptions`, rather than `[]`. The local build includes this fix. On this Apple Silicon setup, it also uses `objTarget = const interpreterBackend` in `IHaskell.Eval.Evaluate` to load source modules as bytecode; native loading caused intermittent startup crashes.
 
 Notebook inputs live in `notebook.toml`. Edit its multiline strings, save, then rerun `brief <- notebookPrompt "brief"` (or the setup cell). Each lookup reads the current file; no kernel restart or model call is needed. Add more named strings as needed.
 
@@ -98,6 +98,11 @@ total = sum(row scores) / N
 
 ## JSON Schema validation
 
+Infer a schema from a record with a `ToJSON` instance: `inferred <- either fail pure (schemaFromExample example)`, then `runcmd (jeff inferred) input`. This is local and needs no model or new dependency. All observed fields are required; extra fields are rejected. Numbers infer `number`. Empty arrays, `null`, and differing array item shapes require an explicit schema. A sample cannot reveal optional fields, integer restrictions, or unseen constructors; keep `decodeOutput` for validation against your Haskell type.
+
+To use the same schema with the CLI, save `encodeJSON inferred` to a file and pass its path to `codex exec --output-schema`.
+
+
 `jeff` checks schemas before calling Codex and validates responses locally, including after trim retries. Bad schemas raise `ConfigurationError`; bad responses raise `InvalidResult` with a path such as `#/users/0/name`. There are no automatic schema-repair calls.
 
 ```haskell
@@ -136,4 +141,4 @@ Examples live in `examples/`, generated files in `results/` (local only; ignored
 python3 scripts/test.py
 ```
 
-242 passing assertions, including parameterized cases and compiler rejection checks; both Haskell examples compile. The notebook examples were checked separately with mock responses. No real model calls are needed for tests.
+254 passing assertions, including parameterized cases and compiler rejection checks; both Haskell examples compile. The notebook examples were checked separately with mock responses. No real model calls are needed for tests.

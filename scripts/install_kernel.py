@@ -61,7 +61,7 @@ def main():
     environment = build / 'commander4.ghc.environment'
     environment.write_text('\n'.join(databases + list(selected.values())) + '\n')
     startup.write_text(':set -odir .build/notebook -hidir .build/notebook\n'
-                       ':load Commander4.hs support/Commander4Notebook.hs\n'
+                       ':load support/Commander4Notebook.hs\n'
                        'import Commander4Notebook\n'
                        'cfg <- enableNotebookOutput\n'
                        'let runcmd command input = run cfg command input\n'
