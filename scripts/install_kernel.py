@@ -22,10 +22,19 @@ def main():
     (root / 'results').mkdir(exist_ok=True)
     startup = build / 'commander4-startup.hs'
     # Jupyter starts these root-level notebooks with the repository as cwd.
-    startup.write_text(':set -odir .build/notebook -hidir .build/notebook\n'
+    # Aeson's package DB comes from the local Cabal environment; retain the
+    # base kernel's IHaskell environment and expose only the needed library.
+    environments = list(root.glob('.ghc.environment.*'))
+    if not environments:
+        parser.error('Install dependencies first: see README.md (cabal install --lib ... --package-env .).')
+    dbs = [line.split(' ', 1)[1] for line in environments[0].read_text().splitlines()
+           if line.startswith('package-db ')]
+    package_flags = ''.join(':set -package-db ' + json.dumps(str((root / db).resolve())) + '\n' for db in dbs)
+    package_flags += ':set -package aeson\n'
+    startup.write_text(package_flags + ':set -odir .build/notebook -hidir .build/notebook\n'
                        ':load Commander4.hs support/Commander4Notebook.hs\n'
                        'import Commander4Notebook\n'
-                       'enableNotebookOutput\n'
+                       'cfg <- enableNotebookOutput\n'
                        ':set -XMultilineStrings\n')
     argv = []
     original = iter(base.argv)

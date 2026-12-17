@@ -1,14 +1,14 @@
-# Commander4: global defaults < command settings < withOptions overrides.
-# File is re-read on every invocation, so editing prompts works live in GHCi.
+# Commander4: global defaults < command settings < explicit Config overrides.
+# Reload with loadConfig after editing templates.
 # Relative paths resolve from the caller's current working directory.
 # Additional codex exec arguments are argv elements, never shell fragments.
 [defaults]
 executable = "codex"
-# Fast debug defaults; re-read for every command, including notebook calls.
+# Fast debug defaults.
 model = "gpt-6.1-terra"
 reasoning_effort = "low"
 # Print the final answer only; Codex logs and progress are never displayed.
-# false suppresses the answer too (equivalent to quiet for model calls).
+# false suppresses the answer too (equivalent to quiet cfg).
 stream = true
 # Web lookup is available to every model call; use it when the task needs it.
 args = ["--skip-git-repo-check", "-c", 'web_search="live"']

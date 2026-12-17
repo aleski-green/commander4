@@ -1,11 +1,9 @@
+module Main where
 import Commander4
-
 main :: IO ()
 main = do
-  let task = "A local reading tracker with adding books and marking them finished."
-  criteriaSet <- rubric 3 task
-  assessment <- judge criteriaSet
-    "Adding books is implemented and tested. Marking books finished is not implemented."
-  putStrLn ("Total score: " ++ show (totalScore (value assessment)))
-  _ <- export "reading-tracker-review.json" assessment
+  cfg <- loadConfig "prompts.toml"
+  let brief = call <+> trim 100 <+> format "markdown"
+  result <- run cfg brief "Explain Haskell types."
+  _ <- run cfg (export "results/example.md") result
   pure ()

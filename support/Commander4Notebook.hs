@@ -14,5 +14,5 @@ instance IHaskellDisplay (Output a) where
   display = display . markdown . resultMarkdown
 
 -- | Render the final cell value once. Bound values retain their typed payload.
-enableNotebookOutput :: IO ()
-enableNotebookOutput = setResultPrinter (const (pure ()))
+enableNotebookOutput :: IO Config
+enableNotebookOutput = quiet <$> loadConfig "prompts.toml"

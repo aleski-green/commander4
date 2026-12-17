@@ -11,8 +11,8 @@ decodeProject (JObject fields) = case lookup "name" fields of
   _ -> Left "Expected a nonempty project name"
 decodeProject _ = Left "Expected a JSON object"
 
-schema :: String
-schema = "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"],\"additionalProperties\":false}"
+projectSchema :: String
+projectSchema = "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"],\"additionalProperties\":false}"
 
 main :: IO ()
 main = do
@@ -21,19 +21,20 @@ main = do
 
 workflow :: IO ()
 workflow = do
-  decision <- answer "Is 2 + 2 equal to 4?"
+  cfg <- loadConfig "prompts.toml"
+  decision <- run cfg answer "Is 2 + 2 equal to 4?"
   case value decision of
     Just True -> putStrLn "yes"
     Just False -> putStrLn "no"
     Nothing -> putStrLn "uncertain"
-  rub <- rubric 3 "A local reading tracker that adds books and records completion."
-  review <- judge rub <+> trim 200 <+> format "markdown"
-  assessment <- review (toResult "Adding books works and is tested. Completion is not implemented.")
+  rub <- run cfg (rubric 3) "A local reading tracker that adds books and records completion."
+  let review = judge rub <+> trim 200 <+> format "markdown"
+  assessment <- run cfg review (toResult "Adding books works and is tested. Completion is not implemented.")
   print (totalScore (value assessment))
   mapM_ (print . verdict) (judgments (judgment (value assessment)))
-  raw <- jeff schema "Project name: Reading Tracker"
+  raw <- run cfg (jeff projectSchema) "Project name: Reading Tracker"
   case decodeOutput decodeProject raw of
     Left err -> putStrLn ("Invalid project: " ++ err)
     Right project -> print (projectName (value project))
-  receipt <- export "results/typed-assessment.json" assessment
+  receipt <- run cfg (export "results/typed-assessment.json") assessment
   print (writtenPath (value receipt), writtenBytes (value receipt))

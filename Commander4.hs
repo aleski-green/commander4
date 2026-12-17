@@ -6,54 +6,62 @@
 {-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE UndecidableInstances #-}
-{-# LANGUAGE CPP #-}
+{-# LANGUAGE GADTs #-}
 
 -- | A prompt DSL over @codex exec@. Load with @ghci Commander4.hs@.
--- Only packages shipped with GHC are required. See README.md for examples.
+-- Requires aeson >= 2.1.2. See README.md for setup and explicit execution.
 module Commander4
-  ( Result, Output, value, text, origin, Origin(..), Prompt(..), decorate, (<+>), history
-  , Reply(..), Shortened(..), Formatted(..), Assessment(..)
-  , Selection(..), Excerpt(..), Position(..), LoadedFile(..), FileWrite(..), WriteMode(..)
-  , Completion(..), CheckOutcome(..), Check(..), ActionReport(..), ProgramReport(..), Artifact(..)
+  ( Command(Call, Answer, Trim, Rubric, Judge, Pick, FormatAs, Jeff, Jsonify, Act, Make, Resume)
+  , Config, loadConfig, configure, run, prompt, schema, validate
+  , WordLimit, Count, mkWordLimit, mkCount
+  , Result, Output, value, text, origin, Origin(..), Prompt(..), decorate, (<+>), history
+  , Reply, replyText, Shortened, shortenedText, wordLimit, wordCount, Formatted, formattedText, formatName, Assessment, judgment, totalScore
+  , Selection, excerpts, Excerpt, start, end, excerptText, Position, rowNumber, wordNumber, LoadedFile, loadedPath, loadedContent, FileWrite, writtenPath, writeMode, writtenBytes, WriteMode(..)
+  , Completion(..), CheckOutcome(..), Check, checkName, checkOutcome, checkEvidence, ActionReport, actionStatus, actionSummary, actionChanges, actionChecks, actionBlockers, ProgramReport, programStatus, programSummary, artifacts, runInstructions, programChecks, programBlockers, Artifact, artifactPath, artifactLanguage
   , Json(..), parseJSON, encodeJSON, decodeOutput
   , call, answer, trim, rubric, judge, cherrypicker, format, jeff, jsonify
   , session, resume, Session, sessionId
-  , Rubric(..), Criterion(..), Importance(..), Confidence(..)
-  , Judgment(..), JudgedCriterion(..), resultMarkdown, rescore
+  , Rubric, criteria, Criterion, criterion, question, importance, Importance(..), Confidence(..)
+  , Judgment, judgments, JudgedCriterion, judgedCriterion, verdict, confidence, score, resultMarkdown, rescore
   , act, make, yolo, export, exportAs, Format(..), load, update, append
-  , saveOrigin, loadOrigin, info, InfoTarget
-  , Options(..), defaults, withOptions, using, quiet, refined, setResultPrinter, CommanderError(..)
+  , saveOrigin, loadOrigin, info
+  , Options(..), defaults, quiet, CommanderError(..)
   ) where
 
 import Prelude hiding (readFile, writeFile, appendFile)
-import Control.Concurrent (ThreadId, myThreadId, forkFinally, killThread)
+import Control.Concurrent (forkFinally, killThread)
 import Control.Concurrent.MVar
 import Control.Exception hiding (handle)
 import Control.Monad (unless, when, void, foldM)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
 import Data.Char (chr, isAlphaNum, isSpace, toLower)
-import Data.List (intercalate, isPrefixOf, stripPrefix, nub, group)
+import Data.List (intercalate, isInfixOf, isPrefixOf, stripPrefix, nub, group)
 import qualified Data.Map.Strict as M
 import Data.Maybe (fromMaybe)
 import Data.Proxy (Proxy(..))
 import Data.IORef
-import Data.Unique (newUnique, hashUnique)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time.Clock (getCurrentTime)
 import Numeric (readHex)
 import System.Directory hiding (executable)
-import System.Environment (lookupEnv)
 import System.Exit (ExitCode(..))
 import System.FilePath
 import System.IO
-import System.IO.Unsafe (unsafePerformIO)
 import System.Process
 import Text.Parsec hiding (try, space, token, tokens, Reply)
 import qualified Text.Parsec as P
 import Text.Parsec.String (Parser)
 import Text.Read (readMaybe)
+
+import qualified Data.Aeson as A
+import qualified Data.Aeson.Key as K
+import Data.Aeson.Decoding.Text (textToTokens)
+import Data.Aeson.Decoding.Tokens
+import qualified Data.ByteString.Lazy as BL
+
+-- pure code. Commands and domain payloads have no hidden effects.
 
 -- | Every node preserves its input, output, invocation and parent histories.
 -- Histories stay in memory unless explicitly saved. They may contain private text.
@@ -70,11 +78,11 @@ data Origin = Origin
 data Result = Result { resultText :: String, resultOrigin :: [Origin] } deriving Eq
 
 -- | Validated command payload plus its textual representation and provenance.
--- The private decoder lets <+> retain the payload type without a second call.
-data Output a = Output
-  { value :: a, outputResult :: Result
-  , outputDecoder :: Result -> Either String a
-  }
+data Output a = Output a Result
+value :: (Output a) -> a
+value (Output x _) = x
+outputResult :: (Output a) -> Result
+outputResult (Output _ x) = x
 instance Eq a => Eq (Output a) where
   a == b = value a == value b && outputResult a == outputResult b
 instance Show (Output a) where show = resultMarkdown . toResult
@@ -86,50 +94,93 @@ origin :: Prompt a => a -> [Origin]
 origin = resultOrigin . toResult
 
 newtype Reply = Reply { replyText :: String } deriving (Eq, Show)
-data Shortened = Shortened
-  { shortenedText :: String, wordLimit :: Int, wordCount :: Int } deriving (Eq, Show)
+data Shortened = Shortened String Int Int deriving (Eq, Show)
+shortenedText :: Shortened -> String
+shortenedText (Shortened x _ _) = x
+wordLimit :: Shortened -> Int
+wordLimit (Shortened _ x _) = x
+wordCount :: Shortened -> Int
+wordCount (Shortened _ _ x) = x
 data Formatted = Formatted
   { formattedText :: String, formatName :: String } deriving (Eq, Show)
-data Assessment = Assessment
-  { judgment :: Judgment, totalScore :: Double } deriving (Eq, Show)
-data Position = Position { rowNumber :: Int, wordNumber :: Int } deriving (Eq, Read, Show)
-data Excerpt = Excerpt
-  { start :: Position, end :: Position, excerptText :: String } deriving (Eq, Show)
-newtype Selection = Selection { excerpts :: [Excerpt] } deriving (Eq, Show)
-data LoadedFile = LoadedFile
-  { loadedPath :: FilePath, loadedContent :: String } deriving (Eq, Show)
+data Assessment = Assessment Judgment Double deriving (Eq, Show)
+judgment :: Assessment -> Judgment
+judgment (Assessment x _) = x
+totalScore :: Assessment -> Double
+totalScore (Assessment _ x) = x
+data Position = Position Int Int deriving (Eq, Show)
+rowNumber :: Position -> Int
+rowNumber (Position x _) = x
+wordNumber :: Position -> Int
+wordNumber (Position _ x) = x
+data Excerpt = Excerpt Position Position String deriving (Eq, Show)
+start :: Excerpt -> Position
+start (Excerpt x _ _) = x
+end :: Excerpt -> Position
+end (Excerpt _ x _) = x
+excerptText :: Excerpt -> String
+excerptText (Excerpt _ _ x) = x
+data Selection = Selection [Excerpt] deriving (Eq, Show)
+excerpts :: Selection -> [Excerpt]
+excerpts (Selection x) = x
+data LoadedFile = LoadedFile FilePath String deriving (Eq, Show)
+loadedPath :: LoadedFile -> FilePath
+loadedPath (LoadedFile x _) = x
+loadedContent :: LoadedFile -> String
+loadedContent (LoadedFile _ x) = x
 data WriteMode = Exported Format | Replaced | Appended deriving (Eq, Show)
-data FileWrite = FileWrite
-  { writtenPath :: FilePath, writeMode :: WriteMode, writtenBytes :: Int } deriving (Eq, Show)
+data FileWrite = FileWrite FilePath WriteMode Int deriving (Eq, Show)
+writtenPath :: FileWrite -> FilePath
+writtenPath (FileWrite x _ _) = x
+writeMode :: FileWrite -> WriteMode
+writeMode (FileWrite _ x _) = x
+writtenBytes :: FileWrite -> Int
+writtenBytes (FileWrite _ _ x) = x
 data Completion = Done | Partial | Blocked deriving (Eq, Read, Show)
 data CheckOutcome = Passed | Failed | NotRun deriving (Eq, Read, Show)
-data Check = Check
-  { checkName :: String, checkOutcome :: CheckOutcome, checkEvidence :: String } deriving (Eq, Show)
-data ActionReport = ActionReport
-  { actionStatus :: Completion, actionSummary :: String, actionChanges :: [String]
-  , actionChecks :: [Check], actionBlockers :: [String] } deriving (Eq, Show)
-data Artifact = Artifact
-  { artifactPath :: FilePath, artifactLanguage :: String } deriving (Eq, Show)
-data ProgramReport = ProgramReport
-  { programStatus :: Completion, programSummary :: String, artifacts :: [Artifact]
-  , runInstructions :: [String], programChecks :: [Check], programBlockers :: [String] } deriving (Eq, Show)
+data Check = Check String CheckOutcome String deriving (Eq, Show)
+checkName :: Check -> String
+checkName (Check x _ _) = x
+checkOutcome :: Check -> CheckOutcome
+checkOutcome (Check _ x _) = x
+checkEvidence :: Check -> String
+checkEvidence (Check _ _ x) = x
+data ActionReport = ActionReport Completion String [String] [Check] [String] deriving (Eq, Show)
+actionStatus :: ActionReport -> Completion
+actionStatus (ActionReport x _ _ _ _) = x
+actionSummary :: ActionReport -> String
+actionSummary (ActionReport _ x _ _ _) = x
+actionChanges :: ActionReport -> [String]
+actionChanges (ActionReport _ _ x _ _) = x
+actionChecks :: ActionReport -> [Check]
+actionChecks (ActionReport _ _ _ x _) = x
+actionBlockers :: ActionReport -> [String]
+actionBlockers (ActionReport _ _ _ _ x) = x
+data Artifact = Artifact FilePath String deriving (Eq, Show)
+artifactPath :: Artifact -> FilePath
+artifactPath (Artifact x _) = x
+artifactLanguage :: Artifact -> String
+artifactLanguage (Artifact _ x) = x
+data ProgramReport = ProgramReport Completion String [Artifact] [String] [Check] [String] deriving (Eq, Show)
+programStatus :: ProgramReport -> Completion
+programStatus (ProgramReport x _ _ _ _ _) = x
+programSummary :: ProgramReport -> String
+programSummary (ProgramReport _ x _ _ _ _) = x
+artifacts :: ProgramReport -> [Artifact]
+artifacts (ProgramReport _ _ x _ _ _) = x
+runInstructions :: ProgramReport -> [String]
+runInstructions (ProgramReport _ _ _ x _ _) = x
+programChecks :: ProgramReport -> [Check]
+programChecks (ProgramReport _ _ _ _ x _) = x
+programBlockers :: ProgramReport -> [String]
+programBlockers (ProgramReport _ _ _ _ _ x) = x
 
--- Captured commands use an inert payload while building instructions. That
--- placeholder never escapes <+>; real invocations always decode before returning.
-output :: a -> (Result -> Either String a) -> IO Result -> IO (Output a)
-output placeholder decode action = do
-  r <- action
-  capturing <- currentCapture
-  v <- case capturing of
-    Just _ -> pure placeholder
-    Nothing -> either (throwIO . InvalidResult) pure (decode r)
-  pure (Output v r decode)
 
 -- | Validate application-specific JSON into a domain ADT, preserving history.
 decodeOutput :: Prompt p => (Json -> Either String a) -> p -> Either String (Output a)
 decodeOutput decode original = do
   v <- parseJSON (text original) >>= decode
-  pure (Output v (toResult original) (\r -> parseJSON (text r) >>= decode))
+  pure (Output v (toResult original))
 
 -- Commands already print their response. GHCi shows only this small receipt.
 instance Show Result where
@@ -147,21 +198,7 @@ decorate :: Prompt a => (String -> String) -> a -> Result
 decorate f a = let r = toResult a; s = f (text r)
   in Result s [Origin "decorate" (text r) s [] Nothing Nothing (origin r)]
 
-infixr 5 <+>
--- | Text joins retain their old behavior. Command operands build a reusable
--- one-call prompt; partial arguments (such as trim's word count) are preserved.
-type family CommandLike a where
-  CommandLike (a -> IO b) = 'True
-  CommandLike (IO (a -> IO b)) = 'True
-  CommandLike a = 'False
 
-type family EitherCommand a b where
-  EitherCommand 'True b = 'True
-  EitherCommand a 'True = 'True
-  EitherCommand a b = 'False
-
--- A text modifier cannot erase a structured payload. Otherwise the rightmost
--- command determines the payload. Incompatible JSON schemas still fail before IO.
 type family TextPayload a where
   TextPayload Reply = 'True
   TextPayload Shortened = 'True
@@ -173,44 +210,255 @@ type family SelectLeft a b where
   SelectLeft 'False 'True = 'True
   SelectLeft a b = 'False
 
-type family Pick side a b where
-  Pick 'True a b = a
-  Pick 'False a b = b
+type family PickType side a b where
+  PickType 'True a b = a
+  PickType 'False a b = b
 
 type family PreferLeft a b where
   PreferLeft a Result = 'True
   PreferLeft Result b = 'False
   PreferLeft a b = SelectLeft (TextPayload a) (TextPayload b)
 
-type Selected a b = Pick (PreferLeft a b) a b
+type Selected a b = PickType (PreferLeft a b) a b
 
-class SelectOutput side a b where
-  selectOutput :: Proxy side -> Output a -> Output b -> Output (Pick side a b)
-instance SelectOutput 'True a b where selectOutput _ a _ = a
-instance SelectOutput 'False a b where selectOutput _ _ b = b
 
+newtype WordLimit = WordLimit Int deriving (Eq, Show)
+newtype Count = Count Int deriving (Eq, Show)
+mkWordLimit :: Int -> Either String WordLimit
+mkWordLimit n = if n > 0 then Right (WordLimit n) else Left "trim requires a positive word limit"
+mkCount :: Int -> Either String Count
+mkCount n = if n > 0 then Right (Count n) else Left "rubric requires a positive criterion count"
+
+data Choice a b c where
+  LeftOutput :: Choice a b a
+  RightOutput :: Choice a b b
+class Choose side a b where choose :: Proxy side -> Choice a b (PickType side a b)
+instance Choose 'True a b where choose _ = LeftOutput
+instance Choose 'False a b where choose _ = RightOutput
+
+-- A command is only data. Combining, inspecting or rendering it cannot run IO.
+data Command a where
+  Call :: Command Reply
+  Answer :: Command (Maybe Bool)
+  Trim :: WordLimit -> Command Shortened
+  Rubric :: Count -> Command Rubric
+  Judge :: Output Rubric -> Command Assessment
+  Pick :: Result -> Command Selection
+  FormatAs :: String -> Command Formatted
+  Jeff :: Result -> Command Json
+  Jsonify :: Command Json
+  Act :: Command ActionReport
+  Make :: Command ProgramReport
+  Resume :: Session -> Command Reply
+  Edit :: Bool -> FilePath -> Command FileWrite
+  Editing :: Bool -> FilePath -> Bool -> String -> Command FileWrite
+  Load :: FilePath -> Command LoadedFile
+  Export :: Format -> FilePath -> Command FileWrite
+  Together :: Choice a b c -> Command a -> Command b -> Command c
+  Instruction :: Result -> Command Result
+  Yolo :: Command a -> Command a
+  Invalid :: String -> Command a
+
+infixr 5 <+>
+type family CommandLike a where
+  CommandLike (Command a) = 'True
+  CommandLike a = 'False
+type family EitherCommand a b where
+  EitherCommand 'True b = 'True
+  EitherCommand a 'True = 'True
+  EitherCommand a b = 'False
+type family Operand a where
+  Operand (Command a) = a
+  Operand a = Result
 type family Joined flag a b where
-  Joined 'True a b = IO (Result -> IO (Output (Selected (Operand a) (Operand b))))
+  Joined 'True a b = Command (Selected (Operand a) (Operand b))
   Joined 'False a b = Result
-
-class JoinValues flag a b where
-  joinValues :: Proxy flag -> a -> b -> Joined flag a b
-
-instance (Prompt a, Prompt b) => JoinValues 'False a b where
-  joinValues _ = joinText
-
-instance (PromptOperand a, PromptOperand b,
-          SelectOutput (PreferLeft (Operand a) (Operand b)) (Operand a) (Operand b))
-      => JoinValues 'True a b where
-  joinValues _ a b = do
-    (left, leftOutput) <- prepareOperand a
-    (right, rightOutput) <- prepareOperand b
-    let selected = selectOutput (Proxy :: Proxy (PreferLeft (Operand a) (Operand b))) leftOutput rightOutput
-    pure (\input -> output (value selected) (outputDecoder selected) (runCombined (left ++ right) input))
-
+class AsCommand a where asCommand :: a -> Command (Operand a)
+instance AsCommand (Command a) where asCommand = id
+instance AsCommand String where asCommand = Instruction . toResult
+instance AsCommand Result where asCommand = Instruction
+instance AsCommand (Output a) where asCommand = Instruction . toResult
+class JoinValues flag a b where joinValues :: Proxy flag -> a -> b -> Joined flag a b
+instance (Prompt a, Prompt b) => JoinValues 'False a b where joinValues _ = joinText
+instance (AsCommand a, AsCommand b, Choose (PreferLeft (Operand a) (Operand b)) (Operand a) (Operand b)) => JoinValues 'True a b where
+  joinValues _ a b = Together (choose (Proxy :: Proxy (PreferLeft (Operand a) (Operand b)))) (asCommand a) (asCommand b)
 (<+>) :: forall a b. JoinValues (EitherCommand (CommandLike a) (CommandLike b)) a b
       => a -> b -> Joined (EitherCommand (CommandLike a) (CommandLike b)) a b
 a <+> b = joinValues (Proxy :: Proxy (EitherCommand (CommandLike a) (CommandLike b))) a b
+
+call :: Command Reply
+call = Call
+answer :: Command (Maybe Bool)
+answer = Answer
+trim :: Int -> Command Shortened
+trim = either Invalid Trim . mkWordLimit
+rubric :: Int -> Command Rubric
+rubric = either Invalid Rubric . mkCount
+judge :: Output Rubric -> Command Assessment
+judge = Judge
+cherrypicker :: Prompt a => a -> Command Selection
+cherrypicker = Pick . toResult
+format :: String -> Command Formatted
+format = FormatAs
+jeff :: Prompt a => a -> Command Json
+jeff = Jeff . toResult
+jsonify :: Command Json
+jsonify = Jsonify
+act :: Command ActionReport
+act = Act
+make :: Command ProgramReport
+make = Make
+resume :: Session -> Command Reply
+resume = Resume
+load :: FilePath -> Command LoadedFile
+load = Load
+update, append :: FilePath -> Command FileWrite
+update = Edit False
+append = Edit True
+yolo :: Command a -> Command a
+yolo = Yolo
+exportAs :: Format -> FilePath -> Command FileWrite
+exportAs = Export
+export :: FilePath -> Command FileWrite
+export path = Export fmt destination
+  where
+    ext = map toLower (takeExtension path)
+    destination = if null ext then path <.> "html" else path
+    fmt = fromMaybe HTML (lookup ext [(".txt",Plain),(".md",Markdown),(".json",JSON),(".hs",Haskell),(".py",Python),(".js",JavaScript),(".lean",Lean4)])
+data Format = HTML | Plain | Markdown | JSON | Haskell | Python | JavaScript | Lean4 deriving (Eq, Read, Show)
+
+data SomeCommand where SomeCommand :: Command a -> SomeCommand
+leaves :: Command a -> [SomeCommand]
+leaves (Together _ a b) = leaves a ++ leaves b
+leaves (Yolo c) = leaves c
+leaves c = [SomeCommand c]
+name :: Command a -> String
+name c = case c of
+  Call -> "call"; Answer -> "answer"; Trim _ -> "trim"; Rubric _ -> "rubric"
+  Judge _ -> "judge"; Pick _ -> "cherrypicker"; FormatAs _ -> "format"; Jeff _ -> "jeff"
+  Jsonify -> "jsonify"; Act -> "act"; Make -> "make"; Resume _ -> "resume"
+  Edit a _ -> if a then "append" else "update"
+  Editing a _ _ _ -> if a then "append" else "update"
+  Load _ -> "load"; Export _ _ -> "export"; Instruction _ -> "instruction"
+  Together {} -> "combine"; Yolo a -> name a; Invalid _ -> "invalid"
+
+parameters :: Command a -> Result -> [(String,String)]
+parameters c input = ("input",text input) : case c of
+  Trim (WordLimit k) -> [("words",show k)]
+  Rubric (Count n) -> [("count",show n)]
+  Judge r -> [("rubric",text r),("content",text input)]
+  Pick context -> [("context",text context),("filter",text input),("indexed_context",indexed (text context))]
+  FormatAs target -> [("format",target)]
+  Jeff s -> [("schema",text s),("content",text input)]
+  Editing _ path _ old -> [("path",path),("existing",old),("instruction",text input)]
+  _ -> []
+  where indexed s = unlines [show row ++ ": " ++ unwords ["[" ++ show col ++ "]" ++ word | (col,word) <- zip [1::Int ..] (words line)] | (row,line) <- zip [1::Int ..] (lines s)]
+
+schema :: Command a -> Either String (Maybe String)
+schema c = case c of
+  Answer -> pure (Just (encodeJSON (objectSchema [("answer",maybeBoolSchema)])))
+  Rubric (Count n) -> pure (Just (criteriaSchema n False))
+  Judge r -> pure (Just (criteriaSchema (length (criteria (value r))) True))
+  Pick _ -> pure (Just selectionSchema)
+  Jeff s -> parseJSON (text s) >> pure (Just (text s))
+  Act -> pure (Just (encodeJSON (objectSchema (reportFields ++ [("changes",arraySchema stringSchema)]))))
+  Make -> pure (Just (encodeJSON (objectSchema (reportFields ++ [("artifacts",arraySchema (objectSchema [("path",stringSchema),("language",stringSchema)])),("run",arraySchema stringSchema)]))))
+  Together _ a b -> do
+    x <- schema a; y <- schema b
+    case (x,y) of
+      (Just l, Just r) | l /= r -> Left "Combined commands specify different output schemas"
+      _ -> pure (case y of Just _ -> y; _ -> x)
+  Yolo a -> schema a
+  Invalid e -> Left e
+  _ -> pure Nothing
+
+validate :: Command a -> Result -> Either String a
+validate c r = case c of
+  Call -> Right (Reply (text r))
+  Resume _ -> Right (Reply (text r))
+  Answer -> parseJSON (text r) >>= field "answer" >>= boolValue
+  Trim (WordLimit k) -> let n = length (words (text r)) in if n <= k then Right (Shortened (text r) k n) else Left "Word limit exceeded"
+  Rubric (Count n) -> readRubric n r
+  Judge rub -> readAssessment (criteria (value rub)) r
+  Pick context -> readSelection (text context) r
+  FormatAs target -> if all isSpace target then Left "format requires a target format" else Right (Formatted (text r) target)
+  Jeff _ -> parseJSON (text r)
+  Jsonify -> parseJSON (text r)
+  Act -> readAction r
+  Make -> readProgram r
+  Editing adding path _ _ -> Right (fileReceipt path (if adding then Appended else Replaced) r)
+  Load _ -> Left "Local file results are constructed by run"
+  Export {} -> Left "Local file receipts are constructed by run"
+  Together choice a b -> do
+    x <- validate a r; y <- validate b r
+    pure (case choice of LeftOutput -> x; RightOutput -> y)
+  Instruction _ -> Right r
+  Yolo a -> validate a r
+  Edit {} -> Left "File edit requires preparation through run"
+  Invalid e -> Left e
+
+readAssessment :: [Criterion] -> Result -> Either String Assessment
+readAssessment rows r = do
+  checked <- readJudgment rows r
+  pure (Assessment checked (judgmentTotal (judgments checked)))
+
+-- Configuration is a value loaded explicitly; info and prompt are pure.
+data Config = Config Settings Options String
+configure :: Options -> Config -> Config
+configure opts (Config settings previous source) = Config settings (overlay previous opts) source
+quiet :: Config -> Config
+quiet = configure defaults {streamOutput = Just False}
+localSettings :: Config -> String -> M.Map String Value
+localSettings (Config settings _ _) key = M.findWithDefault M.empty ("commands." ++ key) settings
+resolve :: Config -> String -> Options
+resolve cfg@(Config settings runtime _) key =
+  let layers = [settingsOptions (M.findWithDefault M.empty "defaults" settings), settingsOptions (localSettings cfg key), runtime]
+      opts = foldl overlay defaults layers
+  in opts {model=Nothing,reasoningEffort=Nothing,directory=Nothing,sandbox=Nothing,outputSchema=Nothing,extraArgs=concatMap optionArgs layers}
+
+template :: Config -> String -> String -> Either String String
+template cfg key fieldName = case M.lookup fieldName (localSettings cfg key) of
+  Just (VString s) -> Right s
+  _ -> Left ("Missing " ++ fieldName ++ " in [commands." ++ key ++ "]")
+prompt :: Prompt p => Config -> Command a -> p -> Either String String
+prompt cfg command input = render False command (toResult input)
+  where
+    render :: Bool -> Command b -> Result -> Either String String
+    render combined c r = case c of
+      Call -> Right (text r)
+      Resume _ -> Right ("Continue this conversation: " ++ text r)
+      Instruction s -> Right (text s)
+      Yolo a -> render combined a r
+      Invalid e -> Left e
+      Together {} -> do
+        instructions <- mapM (\(SomeCommand leaf) -> (("[" ++ name leaf ++ "]\n") ++) <$> render True leaf (toResult "(the SHARED INPUT below)")) (leaves c)
+        t <- template cfg "combine" "prompt"
+        renderTemplate [("instructions",intercalate "\n\n" instructions),("input",text r)] t
+      FormatAs target | all isSpace target -> Left "format requires a target format"
+      Load _ -> Left "load is a local operation"
+      Export {} -> Left "export is a local operation"
+      Edit {} -> Left "File edit requires preparation through run"
+      _ -> do
+        let key = if combined && M.member "combine_prompt" (localSettings cfg (name c)) then "combine_prompt" else "prompt"
+        t <- template cfg (name c) key
+        renderTemplate (parameters c r) t
+
+-- Includes current templates and real source, without evaluating any command.
+info :: Config -> Command a -> Output Formatted
+info cfg@(Config _ _ source) command = Output (Formatted body "markdown") (toResult body)
+  where
+    body = "# Commander4 command info\n\nPure inspection; no model call.\n\n" ++ concatMap describe (leaves command) ++
+      either (const "") (fenced "text") (prompt cfg command "{{input}}") ++
+      concat ["### " ++ key ++ " implementation\n\n" ++ fenced "haskell" (sourceDefinition key source) | key <- ["prompt","schema","validate","run"]]
+    describe (SomeCommand c) = "## " ++ name c ++ "\n\n" ++ fenced "haskell" (commandType c) ++
+      concat ["### " ++ key ++ "\n\n" ++ fenced "text" t | key <- ["prompt","combine_prompt","retry_prompt"], Right t <- [template cfg (name c) key]] ++
+      "### Code\n\n" ++ fenced "haskell" (sourceDefinition (name c) source)
+    commandType :: Command b -> String
+    commandType c = "run cfg command input :: IO (Output " ++ case c of
+      Call -> "Reply)"; Resume _ -> "Reply)"; Answer -> "(Maybe Bool))"; Trim _ -> "Shortened)"
+      Rubric _ -> "Rubric)"; Judge _ -> "Assessment)"; Pick _ -> "Selection)"; FormatAs _ -> "Formatted)"
+      Jeff _ -> "Json)"; Jsonify -> "Json)"; Act -> "ActionReport)"; Make -> "ProgramReport)"
+      Load _ -> "LoadedFile)"; Instruction _ -> "Result)"; Invalid _ -> "a)"; _ -> "FileWrite)"
 
 joinText :: (Prompt a, Prompt b) => a -> b -> Result
 joinText a b = let x = toResult a; y = toResult b; s = text x ++ "\n" ++ text y
@@ -238,8 +486,7 @@ instance Exception CommanderError
 -- | Nothing inherits a setting. Extra argv entries append; ordinary singleton
 -- CLI options are resolved last-wins. Repeated -c keys also resolve last-wins.
 data Options = Options
-  { configFile :: Maybe FilePath
-  , executable :: Maybe FilePath
+  { executable :: Maybe FilePath
   , model :: Maybe String
   , reasoningEffort :: Maybe String
   , directory :: Maybe FilePath
@@ -251,72 +498,17 @@ data Options = Options
   } deriving (Eq, Show)
 
 defaults :: Options
-defaults = Options Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing []
+defaults = Options Nothing Nothing Nothing Nothing Nothing Nothing Nothing Nothing []
 
 overlay :: Options -> Options -> Options
 overlay a b = Options
-  (pick configFile) (pick executable) (pick model) (pick reasoningEffort)
+  (pick executable) (pick model) (pick reasoningEffort)
   (pick directory) (pick sandbox) (pick outputSchema) (pick streamOutput)
   (pick bypassPermissions) (extraArgs a ++ extraArgs b)
   where
     pick :: (Options -> Maybe v) -> Maybe v
     pick f = case f b of Just x -> Just x; Nothing -> f a
 
--- Scoped options are isolated by Haskell thread, restored even on exceptions.
--- They intentionally do not propagate to forkIO children.
-{-# NOINLINE scopes #-}
-scopes :: MVar (M.Map ThreadId [Options])
-scopes = unsafePerformIO (newMVar M.empty)
-
-withOptions :: Options -> IO a -> IO a
-withOptions opts action = inspectCommand "withOptions" >> bracket acquire release (const action)
-  where
-    acquire = do
-      tid <- myThreadId
-      modifyMVar_ scopes (pure . M.insertWith (++) tid [opts])
-      pure tid
-    release tid = modifyMVar_ scopes $ \m -> pure $ case M.lookup tid m of
-      Just (_:rest) | not (null rest) -> M.insert tid rest m
-      _ -> M.delete tid m
-
-optionLayers :: IO [Options]
-optionLayers = do
-  tid <- myThreadId
-  layers <- withMVar scopes (pure . M.findWithDefault [] tid)
-  pure (reverse layers)
-
-currentOptions :: IO Options
-currentOptions = foldl overlay defaults <$> optionLayers
-
-using :: FilePath -> IO a -> IO a
-using path action = inspectCommand "using" >> withOptions defaults { configFile = Just path } action
-
-quiet :: IO a -> IO a
-quiet action = inspectCommand "quiet" >> withOptions defaults { streamOutput = Just False } action
-
--- | Run a workflow silently, then print and return only its final result.
-refined :: Prompt a => IO a -> IO a
-refined action = do
-  inspectCommand "refined"
-  r <- quiet action
-  _ <- printResult (toResult r)
-  pure r
-
--- | Install a process-local presentation hook. Notebook integration defers
--- presentation to IHaskell's rich display of the cell's returned Result.
-{-# NOINLINE resultPrinter #-}
-resultPrinter :: MVar (String -> IO ())
-resultPrinter = unsafePerformIO (newMVar (\s -> putStrLn s >> hFlush stdout))
-
-setResultPrinter :: (String -> IO ()) -> IO ()
-setResultPrinter printer = inspectCommand "setResultPrinter" >> modifyMVar_ resultPrinter (const (pure printer))
-
-emitResultText :: String -> IO ()
-emitResultText s = readMVar resultPrinter >>= ($ s)
-
--- | An explicit per-scope modifier, not a global permission change.
-yolo :: IO a -> IO a
-yolo action = inspectCommand "yolo" >> withOptions defaults { bypassPermissions = Just True } action
 
 -- The configuration schema uses strings, booleans, and arrays of strings.
 -- This parser accepts the corresponding TOML basic/literal/multiline strings,
@@ -376,27 +568,26 @@ tomlDocument = tomlSpace *> many (entry <* tomlSpace) <* eof
     array = VArray <$> (char '[' *> tomlSpace *>
       sepEndBy (tomlString <* tomlSpace) (char ',' *> tomlSpace) <* char ']')
 
-readSettings :: FilePath -> IO Settings
-readSettings path = do
-  raw <- readUtf8 path
-  es <- either (throwIO . ConfigurationError . show) pure (parse tomlDocument path raw)
+parseSettings :: String -> Either String Settings
+parseSettings raw = do
+  es <- either (Left . show) Right (parse tomlDocument "prompts.toml" raw)
   snd <$> foldEntries ("", M.empty) es
   where
     foldEntries state [] = pure state
     foldEntries (section, m) (entry:rest) = case entry of
       Section s -> do
         unless (s == "defaults" || s `elem` map ("commands." ++) commandNames) $
-          throwIO (ConfigurationError ("Unknown section: " ++ s))
-        when (M.member s m) $ throwIO (ConfigurationError ("Duplicate section: " ++ s))
+          Left ("Unknown section: " ++ s)
+        when (M.member s m) $ Left ("Duplicate section: " ++ s)
         foldEntries (s, M.insert s M.empty m) rest
       Binding k v -> do
-        when (null section) $ throwIO (ConfigurationError "Put settings in [defaults] or [commands.name]")
+        when (null section) $ Left "Put settings in [defaults] or [commands.name]"
         unless (k `elem` ["prompt", "combine_prompt", "retry_prompt", "executable", "model", "reasoning_effort", "directory",
                           "sandbox", "output_schema", "stream", "yolo", "args"]) $
-          throwIO (ConfigurationError ("Unknown setting: " ++ section ++ "." ++ k))
-        unless (validType k v) $ throwIO (ConfigurationError ("Wrong type: " ++ section ++ "." ++ k))
+          Left ("Unknown setting: " ++ section ++ "." ++ k)
+        unless (validType k v) $ Left ("Wrong type: " ++ section ++ "." ++ k)
         let fields = M.findWithDefault M.empty section m
-        when (M.member k fields) $ throwIO (ConfigurationError ("Duplicate setting: " ++ section ++ "." ++ k))
+        when (M.member k fields) $ Left ("Duplicate setting: " ++ section ++ "." ++ k)
         foldEntries (section, M.insert section (M.insert k v fields) m) rest
     validType "args" (VArray _) = True
     validType k (VBool _) = k `elem` ["stream", "yolo"]
@@ -417,26 +608,6 @@ settingsOptions m = defaults
     str k = case M.lookup k m of Just (VString s) -> Just s; _ -> Nothing
     boolean k = case M.lookup k m of Just (VBool b) -> Just b; _ -> Nothing
 
-resolve :: String -> IO (Options, M.Map String Value)
-resolve name = do
-  runtimeLayers <- optionLayers
-  path <- configurationPath
-  config <- readSettings path
-  let global = M.findWithDefault M.empty "defaults" config
-      local = M.findWithDefault M.empty ("commands." ++ name) config
-      layers = [settingsOptions global, settingsOptions local] ++ runtimeLayers
-      opts = foldl overlay defaults layers
-      -- Materialize each layer's argv before merging so per-call fields beat
-      -- even raw flags set by a global or command-specific args array.
-      layeredArgs = concatMap optionArgs layers
-  pure (opts { model = Nothing, reasoningEffort = Nothing, sandbox = Nothing, directory = Nothing,
-               outputSchema = Nothing, extraArgs = layeredArgs }, local)
-
-configurationPath :: IO FilePath
-configurationPath = do
-  runtime <- currentOptions
-  envPath <- lookupEnv "COMMANDER4_PROMPTS"
-  pure (fromMaybe (fromMaybe "prompts.toml" envPath) (configFile runtime))
 
 optionArgs :: Options -> [String]
 optionArgs opts = opt "--model" (model opts) ++ opt "--sandbox" (sandbox opts) ++
@@ -460,601 +631,39 @@ renderTemplate fields = go
     breakEnd ('}':'}':rest) = Just ("", rest)
     breakEnd (c:rest) = do (k, tailText) <- breakEnd rest; pure (c:k, tailText)
 
--- Prompt construction is scoped to the current Haskell thread. Built-in model
--- commands record their requests here without starting Codex. File edits are
--- deferred until the combined result exists; schema contents outlive temp files.
-data Prepared = Prepared
-  { preparedName :: String, preparedPrompt :: String, preparedMarker :: String
-  , preparedOptions :: Options, preparedOrigins :: [Origin]
-  , preparedLimit :: Maybe Int, preparedSchema :: Maybe String
-  , preparedEdit :: Maybe (Bool, FilePath, Bool, String)
-  , preparedCheck :: Maybe (Result -> IO Result)
-  , preparedSession :: Maybe Session
-  }
 
-data CaptureFrame = CaptureFrame String [Prepared]
-
--- Inspection identifies a built-in at its entry point, before it resolves
--- prompts, opens user files, changes settings, or starts a model process.
-data Inspection = Inspection [String] (Maybe [Prepared])
-instance Show Inspection where show _ = "Commander4 command inspection"
-instance Exception Inspection
-
-{-# NOINLINE inspections #-}
-inspections :: MVar (M.Map ThreadId Int)
-inspections = unsafePerformIO (newMVar M.empty)
-
-isInspecting :: IO Bool
-isInspecting = do
-  tid <- myThreadId
-  withMVar inspections (pure . M.member tid)
-
-inspectCommand :: String -> IO ()
-inspectCommand name = do
-  active <- isInspecting
-  when active $ throwIO (Inspection [name] Nothing)
-
-class InspectionArgument a where
-  inspectionArgument :: a
-
--- Only inspection defaults an otherwise polymorphic Prompt argument to Result.
--- Concrete argument types keep their own probes; command APIs are unchanged.
-instance {-# INCOHERENT #-} (a ~ Result) => InspectionArgument a where
-  inspectionArgument = toResult "<input>"
-instance InspectionArgument String where inspectionArgument = "<parameter>"
-instance InspectionArgument Int where inspectionArgument = 100
-instance InspectionArgument (Output Rubric) where inspectionArgument = Output (Rubric []) (toResult "<rubric>") (readRubric 1)
-instance InspectionArgument Session where inspectionArgument = error "Inspection must not evaluate session"
-instance InspectionArgument Options where inspectionArgument = defaults
-instance InspectionArgument Format where inspectionArgument = HTML
-instance (a ~ Result) => InspectionArgument (IO a) where inspectionArgument = pure (toResult "<input>")
-instance InspectionArgument (a -> b) where
-  inspectionArgument _ = error "Inspection must not evaluate a callback"
-
-class InspectionCallable a where
-  inspectApply :: a -> IO ()
-instance InspectionCallable (IO a) where inspectApply = void
-instance (InspectionArgument a, InspectionCallable b) => InspectionCallable (a -> b) where
-  inspectApply f = inspectApply (f inspectionArgument)
-
-class InfoTarget a where
-  identifyInfo :: a -> IO Inspection
-instance InfoTarget String where
-  identifyInfo name = pure (Inspection [name] Nothing)
-instance (InspectionArgument a, InspectionCallable b) => InfoTarget (a -> b) where
-  identifyInfo f = inspectAction (inspectApply (f inspectionArgument))
-instance InfoTarget (IO a) where
-  identifyInfo = inspectAction
-
-inspectAction :: IO a -> IO Inspection
-inspectAction action = bracket enter leave $ \_ -> do
-  found <- try (void action) :: IO (Either Inspection ())
-  case found of
-    Left description -> pure description
-    Right _ -> throwIO (ConfigurationError "Expected a Commander4 command; use info \"name\" for pure helpers")
-  where
-    enter = do
-      tid <- myThreadId
-      modifyMVar_ inspections (pure . M.insertWith (+) tid 1)
-      pure tid
-    leave tid = modifyMVar_ inspections $ \m -> pure $ case M.lookup tid m of
-      Just n | n > 1 -> M.insert tid (n-1) m
-      _ -> M.delete tid m
-
--- | Local, live documentation: type, prompt templates, implementation, and
--- shared runner code. No Codex call. Name lookup also covers pure helpers.
-info :: InfoTarget a => a -> IO (Output Formatted)
-info target = output (Formatted "" "markdown") (\r -> Right (Formatted (text r) "markdown")) $ do
-  description <- identifyInfo target
-  document <- renderInfo description
-  record "info" "Local command inspection" document [] Nothing [] >>= printResult
-
-renderInfo :: Inspection -> IO String
-renderInfo (Inspection names prepared) = do
-  (sourcePath, source) <- infoSource
-  configPath <- configurationPath >>= makeAbsolute
-  configExists <- doesFileExist configPath
-  settings <- if configExists then readSettings configPath else pure M.empty
-  let blocks = sourceBlocks source
-      requested = nub names
-      renderName name = do
-        let symbol = if name == "combine" then "runCombined" else name
-            signature = sourceSignature symbol blocks
-            implementation = sourceDefinition symbol blocks
-            promptName = name
-            local = M.findWithDefault M.empty ("commands." ++ promptName) settings
-            template key = case M.lookup key local of Just (VString s) -> Just s; _ -> Nothing
-        when (null implementation && null signature && name /= "instruction") $
-          throwIO (ConfigurationError ("Unknown command or helper: " ++ name))
-        let promptSection = case template "prompt" of
-              Just p -> "### Prompt (`commands." ++ promptName ++ "`)\n\n" ++ fenced "text" p
-              Nothing | name == "call" -> "### Prompt\n\nNo predefined prompt: supplied text is sent directly to Codex.\n\n"
-                      | name == "instruction" -> "Additional instruction text in the combined prompt.\n\n"
-                      | otherwise -> "### Prompt\n\nNo standalone model prompt; this is a local helper or execution modifier.\n\n"
-            combinedSection = case template "combine_prompt" of
-              Just p -> "### Instruction when combined with `<+>`\n\n" ++ fenced "text" p
-              Nothing -> ""
-            retrySection = case template "retry_prompt" of
-              Just p -> "### Same-session shortening retry\n\n" ++ fenced "text" p
-              Nothing -> ""
-            deps = nub (infoDependencies name)
-            shared = concat ["#### `" ++ dependency ++ "`\n\n" ++
-                     fenced "haskell" (sourceSignature dependency blocks ++ sourceDefinition dependency blocks)
-                     | dependency <- deps, not (null (sourceDefinition dependency blocks))]
-            internals = if null shared then "" else
-              "<details>\n<summary>Shared implementation: " ++ intercalate ", " deps ++ "</summary>\n\n" ++ shared ++ "</details>\n\n"
-        pure ("## `" ++ name ++ "`\n\n" ++
-          (if null signature then "" else "### Type\n\n" ++ fenced "haskell" signature) ++
-          promptSection ++ combinedSection ++ retrySection ++
-          (if null implementation then "" else "### Code\n\n" ++ fenced "haskell" implementation) ++ internals)
-  sections <- mapM renderName requested
-  let compiled = case prepared of
-        Nothing -> ""
-        Just steps -> "## Combined command\n\n" ++ fenced "haskell" "Result -> IO Result" ++
-          "Applying this function makes one initial model call (trim may resume it). These are its captured instructions; " ++
-          "the individual sections below show the current source and templates.\n\n" ++
-          concat ["### Captured `" ++ preparedName s ++ "`\n\n" ++ fenced "text"
-            (replaceText (preparedMarker s) "{{input}}" (preparedPrompt s)) | s <- steps]
-  pure ("# Commander4 command info\n\nLocal inspection — no model call.\n\n" ++
-    "Source: `" ++ sourcePath ++ "`  \nPrompts: `" ++ configPath ++ "`\n\n" ++ compiled ++ concat sections)
-
-infoSource :: IO (FilePath, String)
-infoSource = do
-  explicit <- lookupEnv "COMMANDER4_SOURCE"
-  config <- configurationPath
-  let candidates = maybe [] (:[]) explicit ++ [__FILE__, takeDirectory config </> "Commander4.hs", "Commander4.hs", "outputs/Commander4.hs"]
-      findSource [] = throwIO (ConfigurationError "Cannot find Commander4.hs; set COMMANDER4_SOURCE to its path")
-      findSource (path:rest) = do
-        exists <- doesFileExist path
-        if exists then do absolute <- makeAbsolute path; contents <- readUtf8 absolute; pure (absolute, contents)
-        else findSource rest
-  findSource (nub candidates)
-
-fenced :: String -> String -> String
-fenced language body = fence ++ language ++ "\n" ++ body ++
-  (if null body || last body /= '\n' then "\n" else "") ++ fence ++ "\n\n"
-  where fence = replicate (maximum (3 : [length xs + 1 | xs@('`':_) <- group body])) '`'
-
--- Read top-level declarations from the live source, including grouped and
--- multiline signatures. Do not maintain a second copy of command code/types.
-sourceBlocks :: String -> [String]
-sourceBlocks = map (unlines . reverse . dropWhile trailing . reverse) . foldr collect [] . lines
-  where
-    start [] = False
-    start line@(c:_) = not (isSpace c) &&
-      not (any (`isPrefixOf` line) ["--", "{-#", "import ", "module "])
-    trailing line = all isSpace line || "--" `isPrefixOf` dropWhile isSpace line
-    collect line [] = [[line]]
-    collect line (block@(first:_):rest)
-      | start first = [line]:block:rest
-      | otherwise = (line:block):rest
-    collect line ([]:rest) = [line]:rest
-
-splitToken :: String -> String -> Maybe (String, String)
-splitToken token = go ""
-  where
-    go _ [] = Nothing
-    go acc source | Just rest <- stripPrefix token source = Just (reverse acc, rest)
-    go acc (c:rest) = go (c:acc) rest
-
-sourceSignature :: String -> [String] -> String
-sourceSignature name blocks
-  | not (null ordinary) = ordinary
-  | name `elem` ["text", "origin"] = concat [name ++ " :: Result -> " ++
-      dropWhile isSpace (takeWhile (`notElem` ",}") rhs) ++ "\n" |
-      block <- blocks, "data Result " `isPrefixOf` block,
-      Just (_,rhs) <- [splitToken (name ++ " ::") block]]
-  | name == "toResult" = concat ["toResult :: Prompt a =>" ++ rhs ++ "\n" |
-      block <- blocks, "class Prompt " `isPrefixOf` block, line <- lines block,
-      Just rhs <- [stripPrefix "toResult ::" (dropWhile isSpace line)]]
-  | otherwise = ""
-  where
-    shownName = if name == "<+>" then "(<+>)" else name
-    ordinary = concat [shownName ++ " ::" ++ rhs | block <- blocks,
-      Just (lhs, rhs) <- [splitToken "::" block], not ('=' `elem` lhs),
-      let tokens = words (map (\c -> if c == ',' then ' ' else c) lhs),
-      name `elem` tokens || ("(" ++ name ++ ")") `elem` tokens]
-
-sourceDefinition :: String -> [String] -> String
-sourceDefinition name blocks
-  | name `elem` ["text", "origin"] = concat (filter ("data Result " `isPrefixOf`) blocks)
-  | name == "toResult" = concat (filter (\b -> "class Prompt " `isPrefixOf` b || "instance Prompt " `isPrefixOf` b) blocks)
-  | otherwise = concat (filter matches blocks)
-  where
-    matches block = case lines block of
-      first:_ -> null (sourceSignature name [block]) &&
-        (any (`isPrefixOf` first) [name ++ " ", name ++ "=", "data " ++ name ++ " ", "type " ++ name ++ " "] ||
-         (name == "<+>" && "a <+> b =" `isPrefixOf` first))
-      _ -> False
-
-infoDependencies :: String -> [String]
-infoDependencies name
-  | name == "trim" = ["trimRun", "ensureWordLimit", "ensureWordLimitObserved", "executeInSession"]
-  | name `elem` ["answer", "rubric", "judge"] = ["structured", "parseJSON", "scoreRow", "executeInSession"]
-  | name `elem` ["session", "resume"] = ["Session", "SessionState", "withSessionTurn", "executeInSession"]
-  | name `elem` ["update", "append"] = ["editFile", "commitEdit", "runNamed", "executeInSession"]
-  | name `elem` ["export", "exportAs"] = ["exportAs", "htmlDocument", "atomicWrite"]
-  | name == "load" = ["loadSilent", "readUtf8"]
-  | name == "<+>" || name == "combine" = ["joinText", "captureCommand", "runCombined"]
-  | name `elem` commandNames = ["runNamed", "resolve", "executeInSession"]
-  | otherwise = []
-
-{-# NOINLINE captures #-}
-captures :: MVar (M.Map ThreadId [CaptureFrame])
-captures = unsafePerformIO (newMVar M.empty)
-
-currentCapture :: IO (Maybe CaptureFrame)
-currentCapture = do
-  tid <- myThreadId
-  withMVar captures $ \m -> pure $ case M.lookup tid m of
-    Just (frame:_) -> Just frame
-    _ -> Nothing
-
-addPrepared :: [Prepared] -> IO ()
-addPrepared steps = do
-  tid <- myThreadId
-  modifyMVar_ captures $ \m -> case M.lookup tid m of
-    Just (CaptureFrame marker previous:rest) ->
-      pure (M.insert tid (CaptureFrame marker (previous ++ steps):rest) m)
-    _ -> throwIO (InvalidResult "No prompt construction scope")
-
-rejectCapture :: String -> IO ()
-rejectCapture name = do
-  capturing <- currentCapture
-  case capturing of
-    Just _ -> throwIO (ConfigurationError (name ++ " is not a prompt instruction"))
-    Nothing -> pure ()
-
-class PromptOperand a where
-  type Operand a
-  prepareOperand :: a -> IO ([Prepared], Output (Operand a))
-
-instance (a ~ Result) => PromptOperand (a -> IO (Output b)) where
-  type Operand (a -> IO (Output b)) = b
-  prepareOperand = captureCommand
-instance (a ~ Result) => PromptOperand (IO (a -> IO (Output b))) where
-  type Operand (IO (a -> IO (Output b))) = b
-  prepareOperand action = action >>= captureCommand
-instance PromptOperand String where
-  type Operand String = Result
-  prepareOperand = prepareText . toResult
-instance PromptOperand Result where
-  type Operand Result = Result
-  prepareOperand = prepareText
-instance PromptOperand (Output a) where
-  type Operand (Output a) = Result
-  prepareOperand = prepareText . toResult
-
-prepareText :: Result -> IO ([Prepared], Output Result)
-prepareText r = pure ([Prepared "instruction" (text r) "" defaults
-                         (origin r) Nothing Nothing Nothing Nothing Nothing], Output r r Right)
-
-captureCommand :: (Result -> IO (Output b)) -> IO ([Prepared], Output b)
-captureCommand command = do
-  unique <- hashUnique <$> newUnique
-  let marker = "<COMMANDER4_SHARED_INPUT_" ++ show unique ++ ">"
-  bracket (push marker) pop $ \_ -> do
-    captured <- quiet (command (toResult marker))
-    frame <- currentCapture
-    case frame of
-      Just (CaptureFrame _ steps) | not (null steps) -> pure (steps, captured)
-      _ -> throwIO (ConfigurationError "Expected a Commander4 prompt command")
-  where
-    push marker = do
-      tid <- myThreadId
-      modifyMVar_ captures (pure . M.insertWith (++) tid [CaptureFrame marker []])
-      pure tid
-    pop tid = modifyMVar_ captures $ \m -> pure $ case M.lookup tid m of
-      Just (_:rest) | not (null rest) -> M.insert tid rest m
-      _ -> M.delete tid m
-
-replaceText :: String -> String -> String -> String
-replaceText "" _ source = source
-replaceText needle replacement source = go source
-  where
-    go [] = []
-    go source | Just rest <- stripPrefix needle source = replacement ++ go rest
-    go (c:rest) = c : go rest
-
-hydrateOrigins :: String -> Result -> [Origin] -> [Origin]
-hydrateOrigins marker input = concatMap hydrate
-  where
-    subst = replaceText marker (text input)
-    hydrate o
-      | not (null marker) && operation o == "input" && inputText o == marker = origin input
-      | otherwise = [o {inputText = subst (inputText o), outputText = subst (outputText o),
-                         parents = hydrateOrigins marker input (parents o)}]
-
-splitSchemas :: [String] -> ([FilePath], [String])
-splitSchemas [] = ([], [])
-splitSchemas ("--output-schema":path:rest) =
-  let (paths, args) = splitSchemas rest in (path:paths, args)
-splitSchemas (arg:rest)
-  | Just path <- stripPrefix "--output-schema=" arg =
-      let (paths, args) = splitSchemas rest in (path:paths, args)
-  | otherwise = let (paths, args) = splitSchemas rest in (paths, arg:args)
-
-runCombined :: [Prepared] -> Result -> IO Result
-runCombined steps input = do
-  inspecting <- isInspecting
-  when inspecting $ throwIO (Inspection (map preparedName steps) (Just steps))
-  capturing <- currentCapture
-  case capturing of
-    Just (CaptureFrame marker _) -> do
-      addPrepared [s {preparedPrompt = replaceText (preparedMarker s) (text input) (preparedPrompt s),
-                      preparedMarker = marker,
-                      preparedOrigins = hydrateOrigins (preparedMarker s) input (preparedOrigins s)} | s <- steps]
-      pure (Result marker [])
-    Nothing -> do
-      (base, local) <- resolve "combine"
-      template <- case M.lookup "prompt" local of
-        Just (VString s) -> pure s
-        _ -> throwIO (ConfigurationError "Missing prompt in [commands.combine]")
-      let instructions = intercalate "\n\n" ["[" ++ preparedName s ++ "]\n" ++
-            replaceText (preparedMarker s) "(the SHARED INPUT below)" (preparedPrompt s) | s <- steps]
-      prompt <- either (throwIO . ConfigurationError) pure $
-        renderTemplate [("instructions", instructions), ("input", text input)] template
-      runtimeLayers <- optionLayers
-      let merged = foldl overlay base (map preparedOptions steps)
-          runtime = foldl overlay defaults runtimeLayers
-          opts = (overlay merged runtime)
-            {model = Nothing, reasoningEffort = Nothing, sandbox = Nothing, directory = Nothing,
-             extraArgs = extraArgs merged ++ concatMap optionArgs runtimeLayers}
-          schemas = nub [s | Just s <- map preparedSchema steps]
-          chats = nub [chat | Just chat <- map preparedSession steps]
-      when (length chats > 1) $
-        throwIO (ConfigurationError "A combined prompt cannot target different sessions")
-      when (length schemas > 1) $
-        throwIO (ConfigurationError "Combined commands specify different output schemas")
-      let promptOrigins = [Origin ("prompt:" ++ preparedName s)
-            (replaceText (preparedMarker s) (text input) (preparedPrompt s)) "" [] Nothing Nothing
-            (hydrateOrigins (preparedMarker s) input (preparedOrigins s)) | s <- steps]
-          limits = [k | Just k <- map preparedLimit steps]
-          perform selected sid previous observe = do
-            response <- executeInSession sid selected {streamOutput = Just False} prompt
-            result <- recordModel "combine" prompt response (previous ++ origin input ++ promptOrigins)
-            observe result
-            limited <- case limits of
-              [] -> pure result
-              _ -> ensureWordLimitObserved observe selected (minimum limits) result
-            checked <- foldM (\r step -> maybe (pure r) ($ r) (preparedCheck step)) limited steps
-            final <- foldM applyEdit checked steps
-            pure final
-          complete selected = do
-            final <- case chats of
-              [] -> perform selected Nothing [] (const (pure ()))
-              [chat] -> withSessionTurn chat selected (perform)
-              _ -> throwIO (ConfigurationError "Conflicting sessions")
-            withOptions defaults {streamOutput = streamOutput opts} (printResult final)
-      -- Keep a captured schema file available through all correction turns.
-      case schemas of
-        [] -> complete opts
-        [schema] -> withTemp "commander4-combined-schema.json" $ \path -> do
-          writeUtf8 path schema
-          complete opts {outputSchema = Just path}
-        _ -> throwIO (ConfigurationError "Conflicting output schemas")
-  where
-    applyEdit r step = case preparedEdit step of
-      Just (adding, path, existed, old) -> commitEdit adding path existed old r
-      Nothing -> pure r
-
-record :: String -> String -> String -> [String] -> Maybe FilePath -> [Origin] -> IO Result
-record name input output argv cwd ps = do
-  now <- show <$> getCurrentTime
-  pure (Result output [Origin name input output argv cwd (Just now) ps])
-
--- Session metadata lives in the existing origin tree, preserving compatibility
--- with saved version-1 origins and retaining the exact session across retries.
-recordModel :: String -> String -> (String, [String], FilePath, Maybe String) -> [Origin] -> IO Result
-recordModel name prompt (output, argv, cwd, sidValue) ps =
-  record name prompt output argv (Just cwd)
-    (maybe [] (\sid -> [Origin "codex-session" "" sid [] (Just cwd) Nothing []]) sidValue ++ ps)
-
-resultSession :: Result -> Maybe String
-resultSession result = case origin result of
-  current:_ -> findSession (parents current)
-  [] -> Nothing
-  where
-    findSession [] = Nothing
-    findSession (o:rest)
-      | operation o == "codex-session" = Just (outputText o)
-      | otherwise = findSession rest
-
-runNamed :: String -> [(String, String)] -> Result -> IO Result
-runNamed name fields input = do
-  inspectCommand name
-  (opts, local) <- resolve name
-  capturing <- currentCapture
-  let templateKey = case capturing of
-        Just _ | M.member "combine_prompt" local -> "combine_prompt"
-        _ -> "prompt"
-  prompt <- if name == "call" then pure (text input) else do
-    template <- case M.lookup templateKey local of
-      Just (VString s) -> pure s
-      _ -> throwIO (ConfigurationError ("Missing prompt in [commands." ++ name ++ "]"))
-    either (throwIO . ConfigurationError) pure $
-      renderTemplate (("input", text input):fields) template
-  case capturing of
-    Just (CaptureFrame marker _) -> do
-      let (schemaPaths, args) = splitSchemas (extraArgs opts)
-          schemaPath = case schemaPaths of [] -> outputSchema opts; _ -> Just (last schemaPaths)
-      schemaText <- traverse readUtf8 schemaPath
-      let limit = if name == "trim" then lookup "words" fields >>= readMaybe else Nothing
-          edit = if name `elem` ["update", "append"] then do
-            path <- lookup "path" fields
-            old <- lookup "existing" fields
-            pure (name == "append", path, not (hasMissing (origin input)), old)
-            else Nothing
-          step = Prepared name prompt marker
-            opts {extraArgs = args, outputSchema = Nothing, streamOutput = Nothing}
-            (origin input) limit schemaText edit Nothing Nothing
-      addPrepared [step]
-      pure (Result marker [])
-    Nothing -> do
-      response <- execute opts prompt
-      recordModel name prompt response (origin input)
-  where
-    hasMissing = any (\o -> operation o == "load-missing" || hasMissing (parents o))
-
-unary :: Prompt a => String -> a -> IO Result
-unary name = runNamed name [] . toResult
-
-call :: Prompt a => a -> IO (Output Reply)
-call input = output (Reply "") (Right . Reply . text) (unary "call" input)
-
-jsonify :: Prompt a => a -> IO (Output Json)
-jsonify input = jsonOutput "jsonify" (unary "jsonify" input)
-
--- | A lazy local handle. The first resume starts a session; later calls resume
--- its exact ID. Serialize calls on each handle so conversation order is stable.
-data Session = Session (MVar ()) (IORef SessionState)
-data SessionState = SessionState Options (Maybe String) [Origin]
-instance Eq Session where Session a _ == Session b _ = a == b
-instance Show Session where show _ = "<Session; use sessionId to inspect>"
-
-session :: IO Session
-session = do
-  inspectCommand "session"
-  rejectCapture "session"
-  (opts, _) <- resolve "call"
-  cwd <- getCurrentDirectory
-  let pinned = opts {extraArgs = ["--cd", cwd] ++ extraArgs opts}
-  checkPersistent pinned
-  Session <$> newMVar () <*> newIORef (SessionState pinned Nothing [])
-
-sessionId :: Session -> IO (Maybe String)
-sessionId (Session _ state) = do
-  SessionState _ sid _ <- readIORef state
-  pure sid
-
--- Hold the session lock for the complete combined call, including trim retries.
--- Checkpoint each completed model turn so a later validation/retry failure does
--- not forget a newly created session or discard its completed conversation.
-withSessionTurn :: Session -> Options
-                -> (Options -> Maybe String -> [Origin] -> (Result -> IO ()) -> IO Result)
-                -> IO Result
-withSessionTurn (Session lock state) supplied action = withMVar lock $ \_ -> do
-  SessionState saved sid ps <- readIORef state
-  layers <- optionLayers
-  let base = overlay supplied saved
-      merged = foldl overlay base layers
-      opts = merged {model = Nothing, reasoningEffort = Nothing, sandbox = Nothing,
-        directory = Nothing, outputSchema = outputSchema supplied,
-        extraArgs = optionArgs supplied ++ optionArgs saved ++ concatMap optionArgs layers}
-      observe r = do
-        actualId <- maybe (throwIO (InvalidResult "Codex returned no session ID; cannot retain this conversation")) pure (resultSession r)
-        let cwd = case origin r of o:_ -> workingDirectory o; _ -> Nothing
-            pinned = saved {extraArgs = extraArgs saved ++ maybe [] (\p -> ["--cd",p]) cwd}
-        writeIORef state (SessionState pinned (Just actualId) (origin r))
-  checkPersistent opts
-  action opts sid ps observe
-
-resume :: Prompt a => Session -> a -> IO (Output Reply)
-resume chat input = output (Reply "") (Right . Reply . text) (resumeRaw chat input)
-
-resumeRaw :: Prompt a => Session -> a -> IO Result
-resumeRaw chat input = do
-  inspectCommand "resume"
-  capturing <- currentCapture
-  let supplied = toResult input
-  case capturing of
-    Just (CaptureFrame marker _) -> do
-      -- Capture a transport target, not an eager message or a frozen session ID.
-      -- Thus this also works before the handle has sent its first message.
-      addPrepared [Prepared "resume"
-        ("Continue this conversation and respond to: " ++ text supplied)
-        marker defaults (origin supplied) Nothing Nothing Nothing Nothing (Just chat)]
-      pure (Result marker [])
-    Nothing -> do
-      result <- withSessionTurn chat defaults $ \opts sid ps observe -> do
-        response <- executeInSession sid opts {streamOutput = Just False} (text supplied)
-        r <- recordModel "resume" (text supplied) response (ps ++ origin supplied)
-        observe r
-        pure r
-      printResult result
-
-checkPersistent :: Options -> IO ()
-checkPersistent opts = when (any (`elem` ["--ephemeral", "--ephemeral=true"]) (extraArgs opts)) $
-  throwIO (ConfigurationError "A reusable session cannot use --ephemeral")
-
--- Structured commands keep JSON as their prompt/export representation and
--- render tables locally. Importance/confidence weights are not model estimates.
 data Importance = Low | Med | High | Crucial deriving (Eq, Read, Show)
 data Confidence = LowConfidence | MedConfidence | HighConfidence deriving (Eq, Read, Show)
-data Criterion = Criterion
-  { criterion :: String, question :: String, importance :: Importance
-  } deriving (Eq, Read, Show)
-newtype Rubric = Rubric { criteria :: [Criterion] } deriving (Eq, Show)
+data Criterion = Criterion String String Importance deriving (Eq, Show)
+criterion :: Criterion -> String
+criterion (Criterion x _ _) = x
+question :: Criterion -> String
+question (Criterion _ x _) = x
+importance :: Criterion -> Importance
+importance (Criterion _ _ x) = x
+data Rubric = MkRubric [Criterion] deriving (Eq, Show)
+criteria :: Rubric -> [Criterion]
+criteria (MkRubric x) = x
 instance Prompt Rubric where
   toResult = toResult . encodeJSON . JObject . (:[]) . (,) "criteria" . JArray . map (JObject . criterionFields) . criteria
 
-data JudgedCriterion = JudgedCriterion
-  { judgedCriterion :: Criterion, verdict :: Maybe Bool, confidence :: Confidence, score :: Double
-  } deriving (Eq, Read, Show)
-newtype Judgment = Judgment { judgments :: [JudgedCriterion] } deriving (Eq, Show)
+data JudgedCriterion = JudgedCriterion Criterion (Maybe Bool) Confidence Double deriving (Eq, Show)
+judgedCriterion :: JudgedCriterion -> Criterion
+judgedCriterion (JudgedCriterion x _ _ _) = x
+verdict :: JudgedCriterion -> Maybe Bool
+verdict (JudgedCriterion _ x _ _) = x
+confidence :: JudgedCriterion -> Confidence
+confidence (JudgedCriterion _ _ x _) = x
+score :: JudgedCriterion -> Double
+score (JudgedCriterion _ _ _ x) = x
+data Judgment = Judgment [JudgedCriterion] deriving (Eq, Show)
+judgments :: Judgment -> [JudgedCriterion]
+judgments (Judgment x) = x
 instance Prompt Judgment where toResult = toResult . encodeJSON . judgmentJSON . judgments
 instance Prompt Assessment where toResult = toResult . judgment
 instance Prompt Json where toResult = toResult . encodeJSON
 instance Prompt (Maybe Bool) where
   toResult value = toResult (encodeJSON (JObject [("answer", maybe JNull JBool value)]))
-
--- Minimal strict JSON reader/writer keeps runghc dependency-free. No eval, no
--- Markdown-fence stripping, duplicate keys or malformed JSON accepted.
-data Json = JObject [(String,Json)] | JArray [Json] | JString String
-          | JNumber Double | JBool Bool | JNull deriving (Eq, Show)
-
-parseJSON :: String -> Either String Json
-parseJSON source = either (Left . show) Right (parse (spaces *> value <* eof) "JSON response" source)
-  where
-    lexeme p = p <* spaces
-    quoted = lexeme (char '"' *> (concat <$> many piece) <* char '"')
-    piece = ((:[]) <$> satisfy (\c -> c >= ' ' && c /= '"' && c /= '\\')) <|>
-      (char '\\' *> (choice [string "\"" >> pure "\"", string "\\" >> pure "\\",
-        string "/" >> pure "/", string "b" >> pure "\b", string "f" >> pure "\f",
-        string "n" >> pure "\n", string "r" >> pure "\r", string "t" >> pure "\t", unicode]))
-    unicode = do
-      void (char 'u')
-      digits <- count 4 hexDigit
-      let n = case readHex digits of ((v,_):_) -> v; _ -> 0
-      if n >= 0xD800 && n <= 0xDBFF then do
-        void (string "\\u")
-        low <- count 4 hexDigit
-        let m = case readHex low of ((v,_):_) -> v; _ -> 0
-        unless (m >= 0xDC00 && m <= 0xDFFF) (fail "Invalid Unicode surrogate")
-        pure [chr (0x10000 + (n-0xD800)*1024 + m-0xDC00)]
-      else if n >= 0xDC00 && n <= 0xDFFF then fail "Unpaired Unicode surrogate"
-      else pure [chr n]
-    object = do
-      fields <- between (lexeme (char '{')) (lexeme (char '}'))
-        ((do k <- quoted; void (lexeme (char ':')); v <- value; pure (k,v)) `sepBy` lexeme (char ','))
-      unless (length fields == length (nub (map fst fields))) (fail "Duplicate JSON key")
-      pure (JObject fields)
-    number = do
-      sign <- option "" (string "-")
-      whole <- string "0" <|> ((:) <$> oneOf ['1'..'9'] <*> many digit)
-      fraction <- option "" ((:) <$> char '.' <*> many1 digit)
-      exponentPart <- option "" (do e <- oneOf "eE"; s <- option "" ((:[]) <$> oneOf "+-"); ds <- many1 digit; pure (e:s++ds))
-      case readMaybe (sign++whole++fraction++exponentPart) of
-        Just n | not (isInfinite n || isNaN n) -> pure (JNumber n)
-        _ -> fail "Invalid JSON number"
-    value = lexeme (object <|> (JArray <$> between (lexeme (char '[')) (lexeme (char ']'))
-      (value `sepBy` lexeme (char ','))) <|> (JString <$> quoted) <|>
-      (string "true" >> pure (JBool True)) <|> (string "false" >> pure (JBool False)) <|>
-      (string "null" >> pure JNull) <|> number)
-
-encodeJSON :: Json -> String
-encodeJSON (JObject fields) = "{" ++ intercalate "," [encodeJSON (JString k) ++ ":" ++ encodeJSON v | (k,v) <- fields] ++ "}"
-encodeJSON (JArray xs) = "[" ++ intercalate "," (map encodeJSON xs) ++ "]"
-encodeJSON (JString s) = '"' : concatMap escape s ++ "\""
-  where
-    escape '"' = "\\\""; escape '\\' = "\\\\"; escape '\n' = "\\n"; escape '\r' = "\\r"; escape '\t' = "\\t"
-    escape c | c < ' ' = "\\u00" ++ ["0123456789abcdef" !! (fromEnum c `div` 16), "0123456789abcdef" !! (fromEnum c `mod` 16)]
-             | otherwise = [c]
-encodeJSON (JNumber n)
-  | n == fromInteger (round n) = show (round n :: Integer)
-  | otherwise = show n
-encodeJSON (JBool b) = if b then "true" else "false"
-encodeJSON JNull = "null"
 
 field :: String -> Json -> Either String Json
 field key (JObject fields) = maybe (Left ("Missing field: " ++ key)) Right (lookup key fields)
@@ -1096,7 +705,7 @@ readRubric n result = do
   unless (length rows == n && n > 0) (Left ("Expected exactly " ++ show n ++ " criteria"))
   entries <- mapM readCriterion rows
   unless (length (nub (map criterion entries)) == n) (Left "Criteria must be distinct")
-  pure (Rubric entries)
+  pure (MkRubric entries)
 
 scoreRow :: Importance -> Confidence -> Maybe Bool -> Double
 scoreRow imp conf value = fromIntegral (iw * cw * aw) / 20000
@@ -1148,72 +757,49 @@ criteriaSchema n judged = encodeJSON (objectSchema [("criteria",JObject
      ("importance",enumSchema ["low","med","high","crucial"])] ++
      if judged then [("answer",maybeBoolSchema),("confidence",enumSchema ["low","med","high"])] else []))])])
 
--- During composition, capture the schema and validator without parsing the
--- sentinel or running a model. At execution, validation precedes any file write.
-structured :: String -> [(String,String)] -> Result -> String -> (Result -> IO Result) -> IO Result
-structured name fields input schema validate = do
-  capturing <- currentCapture
-  raw <- withTemp "commander4-typed-schema.json" $ \path -> do
-    writeUtf8 path schema
-    withOptions defaults {outputSchema = Just path, streamOutput = Just False} (runNamed name fields input)
-  case capturing of
-    Nothing -> validate raw >>= printResult
-    Just _ -> do
-      tid <- myThreadId
-      modifyMVar_ captures $ \m -> case M.lookup tid m of
-        Just (CaptureFrame marker steps:rest) | not (null steps) ->
-          pure (M.insert tid (CaptureFrame marker (init steps ++ [(last steps) {preparedCheck = Just validate}]):rest) m)
-        _ -> throwIO (InvalidResult "Missing structured prompt capture")
-      pure raw
 
-validateJSON :: String -> (Result -> Either String Json) -> Result -> IO Result
-validateJSON name decode r = do
-  value <- either (throwIO . InvalidResult) pure (decode r)
-  record (name ++ "-data") (text r) (encodeJSON value) [] Nothing (origin r)
-
-answer :: Prompt a => a -> IO (Output (Maybe Bool))
-answer input = do
-  inspectCommand "answer"
-  let decode r = parseJSON (text r) >>= field "answer" >>= boolValue
-      validate = validateJSON "answer" (\r -> JObject . (:[]) . (,) "answer" . maybe JNull JBool <$> decode r)
-  output Nothing decode $
-    structured "answer" [] (toResult input) (encodeJSON (objectSchema [("answer",maybeBoolSchema)])) validate
-
-rubric :: Prompt a => Int -> a -> IO (Output Rubric)
-rubric n input = do
-  inspectCommand "rubric"
-  when (n < 1) $ throwIO (ConfigurationError "rubric requires a positive criterion count")
-  let validate = validateJSON "rubric" (\r -> do
-        rows <- criteria <$> readRubric n r
-        pure (JObject [("criteria",JArray (map (JObject . criterionFields) rows))]))
-  output (Rubric []) (readRubric n) $
-    structured "rubric" [("count",show n)] (toResult input) (criteriaSchema n False) validate
-
-judge :: Prompt a => Output Rubric -> a -> IO (Output Assessment)
-judge rub input = do
-  inspectCommand "judge"
-  let rows = criteria (value rub)
-      validate = validateJSON "judge" (fmap (judgmentJSON . judgments) . readJudgment rows)
-  when (null rows) $ throwIO (ConfigurationError "judge requires a nonempty rubric")
-  output (Assessment (Judgment []) 0) (readAssessment rows) $
-    structured "judge" [("rubric",text rub),("content",text input)]
-      (joinText rub input) (criteriaSchema (length rows) True) validate
-
-readAssessment :: [Criterion] -> Result -> Either String Assessment
-readAssessment rows r = do
-  checked <- readJudgment rows r
-  pure (Assessment checked (judgmentTotal (judgments checked)))
-
--- | Recompute a saved judgment locally. Verdicts and provenance are retained.
-rescore :: Prompt a => a -> IO (Output Assessment)
-rescore input = do
-  inspectCommand "rescore"
-  rejectCapture "rescore"
-  let previous = toResult input
-  expected <- either (throwIO . InvalidResult) pure $
-    parseJSON (text previous) >>= field "criteria" >>= arrayValue >>= mapM readCriterion
-  output (Assessment (Judgment []) 0) (readAssessment expected) $
-    validateJSON "judge" (fmap (judgmentJSON . judgments) . readJudgment expected) previous >>= printResult
+-- Aeson's tokenizer handles JSON grammar, Unicode and escapes. We reject
+-- duplicate keys while building the public AST (Aeson Value loses duplicates).
+data Json = JObject [(String,Json)] | JArray [Json] | JString String
+          | JNumber Double | JBool Bool | JNull deriving (Eq, Show)
+parseJSON :: String -> Either String Json
+parseJSON s = do
+  (v,rest) <- decode (textToTokens (T.pack s))
+  unless (T.all (`elem` " \n\r\t") rest) (Left "Trailing JSON content")
+  pure v
+  where
+    decode :: Tokens k String -> Either String (Json,k)
+    decode (TkText t k) = Right (JString (T.unpack t),k)
+    decode (TkLit l k) = Right (case l of LitNull -> JNull; LitTrue -> JBool True; LitFalse -> JBool False,k)
+    decode (TkNumber n k) = let d = case n of NumInteger x -> fromInteger x; NumDecimal x -> realToFrac x; NumScientific x -> realToFrac x
+                           in if isInfinite d || isNaN d then Left "Non-finite JSON number" else Right (JNumber d,k)
+    decode (TkArrayOpen a) = do (xs,k) <- array a; pure (JArray xs,k)
+    decode (TkRecordOpen a) = do (xs,k) <- object [] a; pure (JObject xs,k)
+    decode (TkErr e) = Left e
+    array (TkArrayEnd k) = Right ([],k)
+    array (TkArrayErr e) = Left e
+    array (TkItem t) = do (v,rest) <- decode t; (vs,k) <- array rest; pure (v:vs,k)
+    object _ (TkRecordEnd k) = Right ([],k)
+    object _ (TkRecordErr e) = Left e
+    object keys (TkPair key t) = do
+      unless (key `notElem` keys) (Left "Duplicate JSON key")
+      (v,rest) <- decode t; (vs,k) <- object (key:keys) rest
+      pure ((K.toString key,v):vs,k)
+encodeJSON :: Json -> String
+encodeJSON = T.unpack . TE.decodeUtf8 . BL.toStrict . A.encode . convert
+  where
+    convert (JObject xs) = A.object [(K.fromString k,convert v) | (k,v) <- xs]
+    convert (JArray xs) = A.toJSON (map convert xs)
+    convert (JString s) = A.toJSON s
+    convert (JNumber n) = A.toJSON n
+    convert (JBool b) = A.Bool b
+    convert JNull = A.Null
+sessionEvent :: String -> Maybe String
+sessionEvent line = case parseJSON line of
+  Right j | field "type" j == Right (JString "thread.started") -> case field "thread_id" j of
+    Right (JString sid) | not (null sid) && all (\c -> isAlphaNum c || c == '-') sid -> Just sid
+    _ -> Nothing
+  _ -> Nothing
 
 -- | Notebook/terminal presentation only; text/toResult/export keep valid JSON.
 resultMarkdown :: Prompt a => a -> String
@@ -1275,78 +861,6 @@ selectionMarkdown r = case parseJSON (text r) >>= field "excerpts" >>= arrayValu
     row item = "| " ++ pos "start" item ++ " | " ++ pos "end" item ++ " | " ++
       either (const "") (replaceText "\n" "<br>" . replaceText "|" "&#124;" . escapeHtml) (textField "text" item) ++ " |\n"
 
--- | Beautify supplied content without asking for a new answer or critique.
-format :: Prompt a => String -> a -> IO (Output Formatted)
-format target input = inspectCommand "format" >> output (Formatted "" target)
-  (\r -> Right (Formatted (text r) target)) (formatRun target input)
-
-formatRun :: Prompt a => String -> a -> IO Result
-formatRun target input
-  | all isSpace target = throwIO (ConfigurationError "format requires a target format")
-  | otherwise = runNamed "format" [("format", target)] (toResult input)
-
-trim :: Prompt a => Int -> a -> IO (Output Shortened)
-trim k input = inspectCommand "trim" >> output (Shortened "" k 0)
-  (\r -> let n = length (words (text r)) in
-    if n <= k then Right (Shortened (text r) k n) else Left "Word limit exceeded") (trimRun k input)
-
-trimRun :: Prompt a => Int -> a -> IO Result
-trimRun k input
-  | k < 1 = throwIO (ConfigurationError "trim requires a positive word limit")
-  | otherwise = do
-      capturing <- currentCapture
-      (opts, _) <- resolve "trim"
-      let visible = fromMaybe True (streamOutput opts)
-          emit = withOptions defaults { streamOutput = Just visible } . printResult
-      result <- quiet (runNamed "trim" [("words", show k)] (toResult input))
-      if maybe False (const True) capturing then pure result
-      else ensureWordLimit opts k result >>= emit
-
--- Ask the same session to rewrite an overlong answer. Never slice the text.
--- Bound correction attempts so an impossible limit cannot loop indefinitely;
--- exceptions retain the complete last result and its full history.
-ensureWordLimit :: Options -> Int -> Result -> IO Result
-ensureWordLimit = ensureWordLimitObserved (const (pure ()))
-
-ensureWordLimitObserved :: (Result -> IO ()) -> Options -> Int -> Result -> IO Result
-ensureWordLimitObserved observe opts limit = shorten 0
-  where
-    shorten retries previous
-      | actual <= limit = pure previous
-      | retries >= 3 = throwIO (TrimLimitExceeded limit (retries + 1) previous)
-      | otherwise = do
-          when (any (`elem` ["--ephemeral", "--ephemeral=true"]) (extraArgs opts)) $
-            throwIO (TrimRetryUnavailable "Cannot resume an ephemeral session" previous)
-          sid <- maybe (throwIO (TrimRetryUnavailable "Codex did not return a session ID" previous)) pure
-            (resultSession previous)
-          (_, local) <- resolve "trim"
-          template <- case M.lookup "retry_prompt" local of
-            Just (VString s) -> pure s
-            _ -> throwIO (ConfigurationError "Missing retry_prompt in [commands.trim]")
-          prompt <- either (throwIO . ConfigurationError) pure $ renderTemplate
-            [("words", show limit), ("actual_words", show actual),
-             ("attempt", show (retries + 1)), ("input", text previous)] template
-          response <- executeInSession (Just sid) opts {streamOutput = Just False} prompt
-          corrected <- recordModel "trim-retry" prompt response (origin previous)
-          observe corrected
-          shorten (retries + 1) corrected
-      where actual = length (words (text previous))
-
--- JSON decoding runs locally even if a custom CLI ignores --output-schema.
-jsonOutput :: String -> IO Result -> IO (Output Json)
-jsonOutput name action = output JNull (parseJSON . text) $ do
-  raw <- quiet action
-  let validate = validateJSON name (parseJSON . text)
-  capturing <- currentCapture
-  case capturing of
-    Nothing -> validate raw >>= printResult
-    Just _ -> do
-      tid <- myThreadId
-      modifyMVar_ captures $ \m -> case M.lookup tid m of
-        Just (CaptureFrame marker steps:rest) | not (null steps) ->
-          pure (M.insert tid (CaptureFrame marker (init steps ++ [(last steps) {preparedCheck = Just validate}]):rest) m)
-        _ -> throwIO (InvalidResult "Missing JSON prompt capture")
-      pure raw
 
 arraySchema :: Json -> Json
 arraySchema item = JObject [("type",JString "array"),("items",item)]
@@ -1387,24 +901,12 @@ readSelection context r = Selection <$> (parseJSON (text r) >>= listField "excer
     spans = concat (snd (foldl line (0,[]) (zip [1..] (lines context))))
     line (offset,acc) (row,contents) = (offset + length contents + 1, acc ++ [scan row 1 offset contents])
     scan row col offset source = case span isSpace source of
-      (spaces,rest) | null rest -> []
+      (_,rest) | null rest -> []
       (spaces,rest) -> let { (word,tail') = span (not . isSpace) rest
                            ; begin = offset + length spaces
                            ; finish = begin + length word }
                       in (Position row col,(begin,finish)) : scan row (col+1) finish tail'
 
-cherrypicker :: (Prompt a, Prompt b) => a -> b -> IO (Output Selection)
-cherrypicker context selection = do
-  inspectCommand "cherrypicker"
-  let source = text context
-      decode = readSelection source
-      validate r = either (throwIO . InvalidResult) (const (record "cherrypicker-data" (text r) (text r) [] Nothing (origin r))) (decode r)
-      indexed = unlines [show row ++ ": " ++ unwords
-        ["[" ++ show col ++ "]" ++ word | (col,word) <- zip [1::Int ..] (words line)]
-        | (row,line) <- zip [1::Int ..] (lines source)]
-  output (Selection []) decode $ structured "cherrypicker"
-    [("context",source),("filter",text selection),("indexed_context",indexed)]
-    (joinText context selection) selectionSchema validate
 
 readCompletion :: Json -> Either String Completion
 readCompletion j = field "status" j >>= stringValue >>= \s -> case s of
@@ -1437,30 +939,176 @@ readProgram r = do
     <*> listField "checks" readCheck j <*> stringsField "blockers" j
   where artifact j = Artifact <$> (field "path" j >>= stringValue) <*> (field "language" j >>= stringValue)
 
-report :: Prompt a => String -> b -> (Result -> Either String b) -> [(String,Json)] -> a -> IO (Output b)
-report name placeholder decode properties input = do
-  inspectCommand name
-  let validate r = do
-        _ <- either (throwIO . InvalidResult) pure (decode r)
-        validateJSON name (parseJSON . text) r
-  output placeholder decode $ structured name [] (toResult input)
-    (encodeJSON (objectSchema (reportFields ++ properties))) validate
 
--- These are validated reports of the agent's actions, not independent proof
--- that remote actions or reported checks succeeded.
-act :: Prompt a => a -> IO (Output ActionReport)
-act = report "act" (ActionReport Blocked "" [] [] []) readAction [("changes",arraySchema stringSchema)]
-make :: Prompt a => a -> IO (Output ProgramReport)
-make = report "make" (ProgramReport Blocked "" [] [] [] []) readProgram
-  [("artifacts",arraySchema (objectSchema [("path",stringSchema),("language",stringSchema)])),("run",arraySchema stringSchema)]
+-- io. Explicit configuration, per-session state, subprocesses and files only.
+loadConfig :: FilePath -> IO Config
+loadConfig path = do
+  settings <- readUtf8 path >>= either (throwIO . ConfigurationError) pure . parseSettings
+  let sourcePath = takeDirectory path </> "Commander4.hs"
+  exists <- doesFileExist sourcePath
+  source <- if exists then readUtf8 sourcePath else pure ""
+  pure (Config settings defaults source)
 
--- | Schema is JSON text; use load to read one from a file.
-jeff :: (Prompt a, Prompt b) => a -> b -> IO (Output Json)
-jeff schema input = inspectCommand "jeff" >> jsonOutput "jeff" (withTemp "commander4-schema.json" (\path -> do
-  writeUtf8 path (text (toResult schema))
-  withOptions defaults { outputSchema = Just path } $
-    runNamed "jeff" [("schema", text (toResult schema)), ("content", text (toResult input))]
-      (joinText schema input)))
+data Session = Session (MVar ()) (IORef (Maybe (FilePath,String,[Origin])))
+instance Eq Session where Session a _ == Session b _ = a == b
+instance Show Session where show _ = "<Session; use sessionId to inspect>"
+session :: IO Session
+session = Session <$> newMVar () <*> newIORef Nothing
+sessionId :: Session -> IO (Maybe String)
+sessionId (Session _ state) = fmap (\(_,sid,_) -> sid) <$> readIORef state
+
+-- Resolve file inputs once; later commit checks they have not changed.
+prepare :: Command a -> IO (Command a)
+prepare c = case c of
+  Together choice a b -> Together choice <$> prepare a <*> prepare b
+  Yolo a -> Yolo <$> prepare a
+  Edit adding path -> do
+    absolute <- makeAbsolute path
+    exists <- doesFileExist absolute
+    unless (adding || exists) $ throwIO (ConfigurationError ("update requires an existing file: " ++ absolute))
+    old <- if exists then readUtf8 absolute else pure ""
+    pure (Editing adding absolute exists old)
+  Load path -> Load <$> makeAbsolute path
+  Export fmt path -> Export fmt <$> makeAbsolute path
+  _ -> pure c
+
+run :: Prompt p => Config -> Command a -> p -> IO (Output a)
+run cfg original input = do
+  command <- prepare original
+  result <- case command of
+    Load path -> readUtf8 path >>= \s -> record "load" path s [] Nothing []
+    Export fmt path -> do
+      let saved = if fmt == HTML then htmlDocument (takeFileName path) (text input) else text input
+      atomicWrite path saved
+      record "export" path (text input) [] Nothing (origin input)
+    _ -> modelRun cfg command (toResult input)
+  payload <- either (throwIO . InvalidResult) pure (payloadValue command result)
+  let finalPayload = case command of
+        Export fmt path -> fileReceipt path (Exported fmt) (toResult (if fmt == HTML then htmlDocument (takeFileName path) (text input) else text input))
+        _ -> payload
+      out = Output finalPayload result
+  when (fromMaybe True (streamOutput (resolve cfg (name command)))) (putStrLn (resultMarkdown out) >> hFlush stdout)
+  pure out
+
+modelRun :: Config -> Command a -> Result -> IO Result
+modelRun cfg command input = do
+  requestedSchema <- either (throwIO . ConfigurationError) pure (schema command)
+  message <- either (throwIO . ConfigurationError) pure (prompt cfg command input)
+  let items = leaves command
+      chats = nub [chat | SomeCommand (Resume chat) <- items]
+      opts = foldl overlay (resolve cfg (name command)) [resolve cfg (name c) | SomeCommand c <- items]
+      bypass :: Command b -> Bool
+      bypass c = case c of Yolo _ -> True; Together _ a b -> bypass a || bypass b; _ -> False
+      chosen = if bypass command then opts {bypassPermissions=Just True} else opts
+      histories = origin input ++ concat [contextOrigins c | SomeCommand c <- items]
+      limits = [k | SomeCommand (Trim (WordLimit k)) <- items]
+      edits = [(adding,path,exists,old) | SomeCommand (Editing adding path exists old) <- items]
+  when (length chats > 1) $ throwIO (ConfigurationError "A combined prompt cannot target different sessions")
+  -- External schemas are resolved at execution, never during composition.
+  suppliedSchemas <- mapM (\(SomeCommand c) -> case schema c of
+    Right (Just s) -> pure (Just s)
+    _ -> case fst (splitSchemas (extraArgs (resolve cfg (name c)))) of
+      [] -> pure Nothing
+      paths -> Just <$> readUtf8 (last paths)) items
+  let schemas = nub ([s | Just s <- suppliedSchemas] ++ maybe [] (:[]) requestedSchema)
+  when (length schemas > 1) $ throwIO (ConfigurationError "Combined commands specify different output schemas")
+  let effectiveSchema = case schemas of [] -> Nothing; s:_ -> Just s
+      perform settings sid previous observe = withSchema settings effectiveSchema $ \selected -> do
+        response <- executeInSession sid selected message
+        raw <- recordModel (name command) message response (previous ++ histories)
+        observe raw
+        limited <- case limits of [] -> pure raw; _ -> shorten cfg observe selected (minimum limits) 0 raw
+        -- Validate before any writes, even when a text modifier determines display.
+        _ <- either (throwIO . InvalidResult) pure (validate command limited)
+        rendered <- canonical command limited
+        foldM (\r (adding,path,exists,old) -> commitEdit adding path exists old r) rendered edits
+  case chats of
+    [] -> perform chosen Nothing [] (const (pure ()))
+    [Session lock state] -> withMVar lock $ \_ -> do
+      saved <- readIORef state
+      let selected = chosen {directory = case saved of Nothing -> directory chosen; Just (cwd,_,_) -> Just cwd}
+          sid = fmap (\(_,s,_) -> s) saved
+          ps = maybe [] (\(_,_,p) -> p) saved
+          observe r = do
+            actual <- maybe (throwIO (InvalidResult "Codex returned no session ID")) pure (resultSession r)
+            let cwd = case origin r of o:_ -> fromMaybe "." (workingDirectory o); _ -> "."
+            writeIORef state (Just (cwd,actual,origin r))
+      when (any (`elem` ["--ephemeral","--ephemeral=true"]) (extraArgs selected)) $
+        throwIO (ConfigurationError "A reusable session cannot use --ephemeral")
+      perform selected sid ps observe
+    _ -> throwIO (ConfigurationError "Conflicting sessions")
+
+contextOrigins :: Command a -> [Origin]
+contextOrigins c = case c of
+  Judge r -> origin r; Pick r -> origin r; Jeff r -> origin r; Instruction r -> origin r
+  Editing _ path exists old -> [Origin (if exists then "load" else "load-missing") path old [] Nothing Nothing []]
+  _ -> []
+
+withSchema :: Options -> Maybe String -> (Options -> IO a) -> IO a
+withSchema opts Nothing action = action opts
+withSchema opts (Just s) action = withTemp "commander4-schema.json" $ \path -> do
+  writeUtf8 path s
+  action opts {outputSchema=Just path}
+
+canonical :: Command a -> Result -> IO Result
+canonical c r = case c of
+  Together choice a b -> case choice of LeftOutput -> canonical a r; RightOutput -> canonical b r
+  Yolo a -> canonical a r
+  Judge rub -> do
+    v <- either (throwIO . InvalidResult) pure (readJudgment (criteria (value rub)) r)
+    record "judge-data" (text r) (encodeJSON (judgmentJSON (judgments v))) [] Nothing (origin r)
+  _ | name c `elem` ["answer","rubric","cherrypicker","jeff","jsonify","act","make"] ->
+        record (name c ++ "-data") (text r) (text r) [] Nothing (origin r)
+    | otherwise -> pure r
+
+shorten :: Config -> (Result -> IO ()) -> Options -> Int -> Int -> Result -> IO Result
+shorten cfg observe opts limit retries previous
+  | actual <= limit = pure previous
+  | retries >= 3 = throwIO (TrimLimitExceeded limit (retries+1) previous)
+  | otherwise = do
+      when (any (`elem` ["--ephemeral","--ephemeral=true"]) (extraArgs opts)) $
+        throwIO (TrimRetryUnavailable "Cannot resume an ephemeral session" previous)
+      sid <- maybe (throwIO (TrimRetryUnavailable "Codex did not return a session ID" previous)) pure (resultSession previous)
+      message <- either (throwIO . ConfigurationError) pure $ template cfg "trim" "retry_prompt" >>= renderTemplate
+        [("words",show limit),("actual_words",show actual),("attempt",show (retries+1)),("input",text previous)]
+      response <- executeInSession (Just sid) opts message
+      corrected <- recordModel "trim-retry" message response (origin previous)
+      observe corrected
+      shorten cfg observe opts limit (retries+1) corrected
+  where actual = length (words (text previous))
+
+rescore :: Prompt p => p -> Either String (Output Assessment)
+rescore input = do
+  expected <- parseJSON (text input) >>= field "criteria" >>= arrayValue >>= mapM readCriterion
+  assessment <- readAssessment expected (toResult input)
+  let raw = encodeJSON (judgmentJSON (judgments (judgment assessment)))
+  pure (Output assessment (Result raw [Origin "judge-data" (text input) raw [] Nothing Nothing (origin input)]))
+
+fileReceipt :: FilePath -> WriteMode -> Result -> FileWrite
+fileReceipt path mode r = FileWrite path mode (BS.length (TE.encodeUtf8 (T.pack (text r))))
+
+record :: String -> String -> String -> [String] -> Maybe FilePath -> [Origin] -> IO Result
+record name input output argv cwd ps = do
+  now <- show <$> getCurrentTime
+  pure (Result output [Origin name input output argv cwd (Just now) ps])
+
+-- Session metadata lives in the existing origin tree, preserving compatibility
+-- with saved version-1 origins and retaining the exact session across retries.
+recordModel :: String -> String -> (String, [String], FilePath, Maybe String) -> [Origin] -> IO Result
+recordModel name prompt (output, argv, cwd, sidValue) ps =
+  record name prompt output argv (Just cwd)
+    (maybe [] (\sid -> [Origin "codex-session" "" sid [] (Just cwd) Nothing []]) sidValue ++ ps)
+
+resultSession :: Result -> Maybe String
+resultSession result = case origin result of
+  current:_ -> findSession (parents current)
+  [] -> Nothing
+  where
+    findSession [] = Nothing
+    findSession (o:rest)
+      | operation o == "codex-session" = Just (outputText o)
+      | otherwise = findSession rest
+
 
 readUtf8 :: FilePath -> IO String
 readUtf8 path = do
@@ -1470,54 +1118,6 @@ readUtf8 path = do
 
 writeUtf8 :: FilePath -> String -> IO ()
 writeUtf8 path = BS.writeFile path . TE.encodeUtf8 . T.pack
-
-printResult :: Result -> IO Result
-printResult r = do
-  opts <- currentOptions
-  when (fromMaybe True (streamOutput opts)) $ emitResultText (resultMarkdown r)
-  pure r
-
-loadSilent :: FilePath -> IO Result
-loadSilent path = do
-  absolute <- makeAbsolute path
-  contents <- readUtf8 absolute
-  record "load" absolute contents [] Nothing []
-
-load :: FilePath -> IO (Output LoadedFile)
-load path = do
-  inspectCommand "load"
-  rejectCapture "load"
-  absolute <- makeAbsolute path
-  output (LoadedFile absolute "") (\r -> Right (LoadedFile absolute (text r))) (loadSilent absolute >>= printResult)
-
-update, append :: Prompt a => FilePath -> a -> IO (Output FileWrite)
-update = writeOutput Replaced False
-append = writeOutput Appended True
-
-writeOutput :: Prompt a => WriteMode -> Bool -> FilePath -> a -> IO (Output FileWrite)
-writeOutput mode adding path input = do
-  inspectCommand (if adding then "append" else "update")
-  absolute <- makeAbsolute path
-  output (FileWrite absolute mode 0) (Right . fileReceipt absolute mode) (editFile adding absolute input)
-
-fileReceipt :: FilePath -> WriteMode -> Result -> FileWrite
-fileReceipt path mode r = FileWrite path mode (BS.length (TE.encodeUtf8 (T.pack (text r))))
-
-editFile :: Prompt a => Bool -> FilePath -> a -> IO Result
-editFile adding path instruction = do
-  inspectCommand (if adding then "append" else "update")
-  absolute <- makeAbsolute path
-  exists <- doesFileExist absolute
-  old <- if exists then loadSilent absolute else
-    if adding then record "load-missing" absolute "" [] Nothing [] else
-      throwIO (ConfigurationError ("update requires an existing file: " ++ absolute))
-  generated <- runNamed (if adding then "append" else "update")
-    [("path", absolute), ("existing", text old), ("instruction", text (toResult instruction))]
-    (joinText old instruction)
-  capturing <- currentCapture
-  case capturing of
-    Just _ -> pure generated
-    Nothing -> commitEdit adding absolute exists (text old) generated
 
 commitEdit :: Bool -> FilePath -> Bool -> String -> Result -> IO Result
 commitEdit adding absolute existed old generated = do
@@ -1532,11 +1132,10 @@ commitEdit adding absolute existed old generated = do
 
 -- | A compact, versioned Haskell data representation, not executable Haskell.
 saveOrigin :: Prompt a => FilePath -> a -> IO ()
-saveOrigin path r = inspectCommand "saveOrigin" >> atomicWrite path (show (1::Int, text r, origin r) ++ "\n")
+saveOrigin path r = atomicWrite path (show (1::Int, text r, origin r) ++ "\n")
 
 loadOrigin :: FilePath -> IO Result
 loadOrigin path = do
-  inspectCommand "loadOrigin"
   contents <- readUtf8 path
   case readMaybe contents :: Maybe (Int, String, [Origin]) of
     Just (1, contentsText, origins) -> pure (Result contentsText origins)
@@ -1561,6 +1160,7 @@ withTemp name action = do
   tmp <- getTemporaryDirectory
   bracket (openTempFile tmp name) (\(p,h) -> ignoreIO (hClose h) >> ignoreIO (removeFile p)) $
     \(p,h) -> hClose h >> action p
+
 
 -- Normalize singleton CLI options without invoking a shell. Unknown options
 -- pass through unchanged. The caller must not supply positional subcommands.
@@ -1600,12 +1200,8 @@ normalizeArgs bypass xs = fmap concat (go <$> chunks xs)
       | key `elem` singleton && identity `elem` map (\(i,_,_) -> i) rest && key `notElem` repeatable = go rest
       | otherwise = tokens : go rest
 
-execute :: Options -> String -> IO (String, [String], FilePath, Maybe String)
-execute = executeInSession Nothing
-
 executeInSession :: Maybe String -> Options -> String -> IO (String, [String], FilePath, Maybe String)
 executeInSession requestedSession opts prompt = withTemp "commander4-final.txt" $ \finalPath -> do
-  rejectCapture "Executing a raw Codex process"
   -- Resolve explicit relative executable/schema paths before changing cwd.
   bin <- let p = fromMaybe "codex" (executable opts)
          in if any isPathSeparator p then makeAbsolute p else pure p
@@ -1616,7 +1212,6 @@ executeInSession requestedSession opts prompt = withTemp "commander4-final.txt" 
       settings = opt "--model" (model opts) ++ opt "--sandbox" (sandbox opts) ++
         opt "-c" ((\v -> "model_reasoning_effort=" ++ show v) <$> reasoningEffort opts) ++
         extraArgs opts ++ opt "--output-schema" schemaPath
-      visible = fromMaybe True (streamOutput opts)
   normalizedRaw <- either (throwIO . ConfigurationError) pure (normalizeArgs bypass settings)
   normalized <- absolutePaths normalizedRaw
   cwd <- case findFlag "--cd" normalized of
@@ -1663,7 +1258,6 @@ executeInSession requestedSession opts prompt = withTemp "commander4-final.txt" 
       -- A successful CLI run must honor --output-last-message. Do not silently
       -- pass a progress log or an empty failed run into the next DSL command.
       when (null final) $ throwIO (InvalidResult "Codex exited successfully but produced no final message")
-      when visible $ emitResultText final
       -- Store the actual invocation, with the ephemeral output path labeled.
       let recorded = replaceFinal args
       pure (final, recorded, cwd, case reportedSession of Just sid -> Just sid; Nothing -> requestedSession)
@@ -1712,56 +1306,6 @@ executeInSession requestedSession opts prompt = withTemp "commander4-final.txt" 
           if BS.null chunk then pure (BS.concat (reverse chunks)) else do
             loop (if retain then chunk:chunks else chunks)
 
--- Read only top-level thread.started metadata, never a nested tool/message
--- payload that happens to contain a thread_id. Other JSONL events are ignored.
-sessionEvent :: String -> Maybe String
-sessionEvent line = case parse (spaces *> object <* spaces <* eof) "Codex JSONL" line of
-  Right fields | lookup "type" fields == Just (Just "thread.started") ->
-    case lookup "thread_id" fields of
-      Just (Just sid) | not (null sid) && all (\c -> isAlphaNum c || c == '-') sid -> Just sid
-      _ -> Nothing
-  _ -> Nothing
-  where
-    lexeme p = p <* spaces
-    quoted = lexeme (char '"' *> many (escaped <|> noneOf "\"\\\r\n") <* char '"')
-    escaped = char '\\' *> (choice
-      [char '"' >> pure '"', char '\\' >> pure '\\', char '/' >> pure '/',
-       char 'n' >> pure '\n', char 'r' >> pure '\r', char 't' >> pure '\t',
-       char 'b' >> pure '\b', char 'f' >> pure '\f',
-       char 'u' >> count 4 hexDigit >> pure '?'])
-    object = between (lexeme (char '{')) (lexeme (char '}')) (pair `sepBy` lexeme (char ','))
-    pair = do key <- quoted; void (lexeme (char ':')); value <- jsonValue; pure (key, value)
-    jsonValue = (Just <$> quoted) <|> (object >> pure Nothing) <|>
-      (between (lexeme (char '[')) (lexeme (char ']')) (jsonValue `sepBy` lexeme (char ',')) >> pure Nothing) <|>
-      (lexeme (many1 (noneOf ",]} \t\r\n")) >> pure Nothing)
-
-data Format = HTML | Plain | Markdown | JSON | Haskell | Python | JavaScript | Lean4
-  deriving (Eq, Read, Show)
-
--- | Default is HTML. A recognized extension selects a literal text format.
--- With no extension, append .html. exportAs always uses the exact supplied path.
-export :: Prompt a => FilePath -> a -> IO (Output FileWrite)
-export path input = inspectCommand "export" >> exportAs format destination input
-  where
-    ext = map toLower (takeExtension path)
-    destination = if null ext then path <.> "html" else path
-    format = case ext of
-      ".txt" -> Plain; ".md" -> Markdown; ".json" -> JSON; ".hs" -> Haskell
-      ".py" -> Python; ".js" -> JavaScript; ".lean" -> Lean4; _ -> HTML
-
-exportAs :: Prompt a => Format -> FilePath -> a -> IO (Output FileWrite)
-exportAs format path input = do
-  inspectCommand "exportAs"
-  rejectCapture "export/exportAs (use them after the combined model call)"
-  let r = toResult input
-  absolute <- makeAbsolute path
-  let saved = if format == HTML then htmlDocument (takeFileName path) (text r) else text r
-  atomicWrite absolute saved
-  result <- record "export" (show format ++ " " ++ absolute) (text r) [] Nothing (origin r)
-  opts <- currentOptions
-  when (fromMaybe True (streamOutput opts)) $ putStrLn ("Saved " ++ absolute)
-  let receipt = FileWrite absolute (Exported format) (BS.length (TE.encodeUtf8 (T.pack saved)))
-  pure (Output receipt result (const (Right receipt)))
 
 escapeHtml :: String -> String
 escapeHtml = concatMap escape
@@ -1811,3 +1355,33 @@ htmlDocument title contents = "<!doctype html>\n<html lang=\"en\"><head><meta ch
          highlight (unlines codeLines) ++ "</code></pre>" ++ blocks (drop 1 tailLines)
     blocks ls = let (paragraph, rest) = break (isPrefixOf "```") ls
       in "<pre><code>" ++ highlight (unlines paragraph) ++ "</code></pre>" ++ blocks rest
+fenced :: String -> String -> String
+fenced language body = fence ++ language ++ "\n" ++ body ++
+  (if null body || last body /= '\n' then "\n" else "") ++ fence ++ "\n\n"
+  where fence = replicate (maximum (3 : [length xs + 1 | xs@('`':_) <- group body])) '`'
+
+-- Read declarations from the supplied source; inspection never opens files.
+sourceDefinition :: String -> String -> String
+sourceDefinition key source = unlines (takeWhile (not . null) (dropWhile (not . signature) (lines source)))
+  where signature line = "::" `isInfixOf` line && key `elem` words (map (\c -> if c == ',' then ' ' else c) (takeWhile (/=':') line))
+
+replaceText :: String -> String -> String -> String
+replaceText needle replacement = T.unpack . T.replace (T.pack needle) (T.pack replacement) . T.pack
+
+-- The whole combined response is validated before committing any edit.
+-- Decode the selected payload from the committed result (e.g. total file bytes).
+payloadValue :: Command a -> Result -> Either String a
+payloadValue (Together choice a b) r = case choice of LeftOutput -> payloadValue a r; RightOutput -> payloadValue b r
+payloadValue (Yolo a) r = payloadValue a r
+payloadValue (Load path) r = Right (LoadedFile path (text r))
+payloadValue (Export fmt path) r = Right (fileReceipt path (Exported fmt) r)
+payloadValue c r = validate c r
+
+splitSchemas :: [String] -> ([FilePath], [String])
+splitSchemas [] = ([], [])
+splitSchemas ("--output-schema":path:rest) =
+  let (paths, args) = splitSchemas rest in (path:paths, args)
+splitSchemas (arg:rest)
+  | Just path <- stripPrefix "--output-schema=" arg =
+      let (paths, args) = splitSchemas rest in (path:paths, args)
+  | otherwise = let (paths, args) = splitSchemas rest in (paths, arg:args)

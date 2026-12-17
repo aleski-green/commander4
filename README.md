@@ -1,298 +1,163 @@
 # Commander4
 
-A small Haskell DSL over `codex exec`. Prompts live in `prompts.toml`.
-Use it in GHCi, `runghc`, compiled Haskell, or the included Jupyter notebooks.
+A typed Haskell prompt DSL over `codex exec`. The core stays in one `Commander4.hs` file; templates live in `prompts.toml`.
+Commands are immutable data. Building or inspecting them never executes a model, reads a file, or changes configuration.
 
 ```haskell
-call "Explain this design in two sentences."
-answer "Is 2 + 2 equal to 4?"  -- Just True, Just False, or Nothing
+cfg <- loadConfig "prompts.toml"
+run cfg answer "Is 2 + 2 equal to 4?"
+let brief = call <+> trim 100 <+> format "markdown"
+run cfg brief "Explain the design tradeoffs."
 ```
 
-## Sessions
+## Explicit API
 
 ```haskell
-llmchat <- session
-resume llmchat "Remember: the project is a local reading tracker."
-resume llmchat "What project are we discussing?"
-sessionId llmchat
+run      :: Prompt p => Config -> Command a -> p -> IO (Output a)
+prompt   :: Prompt p => Config -> Command a -> p -> Either String String
+schema   :: Command a -> Either String (Maybe String)
+validate :: Command a -> Result -> Either String a
+info     :: Config -> Command a -> Output Formatted
 ```
 
-Combine session messages with prompt instructions too:
+`prompt`, `schema`, `validate`, and `info` are pure. `run` is the execution boundary for commands, including local file commands.
+`loadConfig` loads templates and source documentation once. Reload it explicitly after editing `prompts.toml`.
+No global mutable state, command interception, or `unsafePerformIO` is used.
 
-```haskell
-briefChat <- resume llmchat <+> trim 100
-briefChat (toResult "Explain the tradeoffs.")
-briefChat (toResult "Now compare the alternatives.")
-```
-
-The combined call and any shortening retries use that same session. Building
-sends no message; on a fresh handle, the first invocation starts the session.
-The handle retains completed turns even if a later retry or validation fails.
-Combining two different session handles is rejected before any model call.
-
-Use `<-` without `let` for IO actions. `let` is for pure definitions.
-`session` creates a local handle without calling a model. Its first `resume`
-starts a Codex session; later messages use `codex exec resume` with that exact
-ID. Calls on one handle are serialized. The handle retains conversation origins
-and execution settings; `withOptions` can override settings for a call. The session’s saved defaults
-remain in effect for subsequent calls.
-`--ephemeral` is incompatible with reusable sessions. A kernel restart loses
-in-memory handles. Standalone commands start independent sessions.
+`Output a` holds a validated payload (`value`), its original representation (`text`), and full provenance (`origin`).
+Constrained payload constructors are hidden and their accessors are read-only functions.
+`mkCount` and `mkWordLimit` construct positive domain values for `Rubric` and `Trim`.
+The shorthand `rubric 10` and `trim 100` validate their integer argument before execution; invalid arguments fail without a model call.
 
 ## Commands
 
-Every model/file command returns a typed `Output a`. Use `value result` for its
-payload, `text result` for text/JSON, and `origin result` for the full history.
-The notebook renders the result automatically. `session` returns its own handle;
-`yolo`, `quiet`, and `withOptions` preserve the wrapped action's type.
+Use each command as `run cfg command input`.
 
-| Command | Return type | Payload |
+| Command value | Output payload | Behavior |
 |---|---|---|
-| `call input` | `IO (Output Reply)` | `replyText` |
-| `answer input` | `IO (Output (Maybe Bool))` | `Just True`, `Just False`, or `Nothing` |
-| `trim k input` | `IO (Output Shortened)` | `shortenedText`, `wordLimit`, `wordCount` |
-| `rubric n subject` | `IO (Output Rubric)` | `criteria :: [Criterion]` |
-| `judge rub subject` | `IO (Output Assessment)` | `judgment`, `totalScore` |
-| `cherrypicker context filter` | `IO (Output Selection)` | `excerpts :: [Excerpt]`; verified text and coordinates |
-| `format "markdown" input` | `IO (Output Formatted)` | `formattedText`, `formatName` |
-| `jeff schema input` | `IO (Output Json)` | Parsed JSON AST; schema passed to Codex |
-| `jsonify input` | `IO (Output Json)` | Parsed JSON AST |
-| `load path` | `IO (Output LoadedFile)` | `loadedPath`, `loadedContent`; no model call |
-| `export path input` | `IO (Output FileWrite)` | `writtenPath`, `writeMode`, `writtenBytes` |
-| `update path instruction` | `IO (Output FileWrite)` | Replacement receipt |
-| `append path instruction` | `IO (Output FileWrite)` | Append receipt |
-| `act input` | `IO (Output ActionReport)` | Status, summary, changes, checks, blockers |
-| `make input` | `IO (Output ProgramReport)` | Status, artifacts, run instructions, checks, blockers |
-| `session` | `IO Session` | Conversation handle |
-| `resume chat input` | `IO (Output Reply)` | Reply in the same session |
-| `yolo action` | `IO a -> IO a` | Keeps the enclosed action's type |
-| `info command` | `IO (Output Formatted)` | Local Markdown documentation |
+| `call` | `Reply` | Direct prompt |
+| `answer` | `Maybe Bool` | `Just True`, `Just False`, or `Nothing` |
+| `trim k` | `Shortened` | Rewrite within K words; retry in the same session |
+| `rubric n` | `Rubric` | N distinct criteria for the actual subject |
+| `judge rub` | `Assessment` | Inspect subject; validate rows; calculate scores |
+| `cherrypicker context` | `Selection` | Exact excerpts with validated row/word coordinates |
+| `format "markdown"` | `Formatted` | Change presentation, preserve content |
+| `jeff jsonSchema` | `Json` | Pass JSON Schema to Codex; parse response locally |
+| `jsonify` | `Json` | Infer JSON structure from text |
+| `load path` | `LoadedFile` | Local UTF-8 read; use `""` as unused input |
+| `export path` | `FileWrite` | Local write; HTML by default or format from extension |
+| `exportAs Plain path` | `FileWrite` | Local write in an explicit format |
+| `update path` | `FileWrite` | Generate replacement and overwrite existing file |
+| `append path` | `FileWrite` | Generate new content and append |
+| `act` | `ActionReport` | General tool use |
+| `make` | `ProgramReport` | Create and test a program, Haskell by default |
+| `resume chat` | `Reply` | Next message in the same session |
+| `yolo command` | Same as command | Explicitly bypass approvals and sandbox |
 
-Removed: `proposer`, `critic`, `formalizator`, `detective`, `reason`, `search`,
-`plan`, `sumup`, and `jeffFile`. Use `call` with an explicit instruction for
-those tasks. Read schemas with `schema <- load "schema.json"`, then
-`jeff schema input`.
+`info cfg command` returns Markdown documentation locally. It includes the command type, loaded templates, source, and shared implementation.
+`session :: IO Session` creates a local handle without a model call. `sessionId chat` reads its current Codex ID.
+`saveOrigin path result`, `loadOrigin path`, `history result`, and `decorate f result` preserve provenance.
+Saved origin files from the previous API remain compatible.
 
-## Website text and excerpts
-
-Web search is enabled for model calls in `[defaults].args`. The task decides
-whether it is needed; formatting, trimming, and exact context selection do not
-need new sources. `load` remains a local file read.
+## Composition and sessions
 
 ```haskell
-let website = "https://sapiens4.ai/"
+chat <- session
+let briefChat = resume chat <+> trim 100
+run cfg briefChat "Remember: we are making a reading tracker."
+run cfg briefChat "Compare the storage options."
+```
+
+`<+>` combines instructions into **one initial model call**. `let` builds a command; `<-` binds an executed result.
+Text modifiers preserve a structured payload; otherwise the rightmost command supplies the type.
+Conflicting schemas or different session handles fail before a model call.
+All component validators run before file writes. Very small trim limits may be incompatible with a full JSON structure.
+Local `load` and `export` are separate operations, not prompt instructions.
+
+An overlong response triggers up to three shortening requests using the exact same Codex session.
+Text is never sliced. Retries ask for complete sentences and valid Markdown; word count is checked locally, while semantic preservation depends on the model.
+`TrimLimitExceeded` retains the complete final response and history. Missing session IDs and ephemeral sessions raise errors.
+A session serializes its turns and retains completed turns even if validation or a retry fails.
+Explicit configuration applies on each run; the session retains its working directory and conversation history. Kernel restart loses in-memory handles.
+
+```haskell
+"first" <+> "second"                         -- Result joined with newline
+"hello " ++ "world"                         -- ordinary String
+run cfg (trim 100) input >>= run cfg (format "markdown") -- two calls
+```
+
+Ordinary strings and prior outputs are accepted directly, including by combined commands.
+Use `text result` with ordinary Haskell string functions; use `decorate f result` to retain origins.
+
+## Website → extraction → cherrypicker
+
+```haskell
 webChat <- session
-page <- resume webChat ("Open " ++ website ++ ". Find evidence of teamwork or workflow automation; use web search if needed. Return brief exact quotes with source URLs, at most 25 quoted words per source.")
-pick <- resume webChat <+> cherrypicker page
-evid <- pick (toResult "Evidence of teamwork or workflow automation")
+page <- run cfg (resume webChat) "Open https://sapiens4.ai/. Find evidence of teamwork or workflow automation. Use web search if needed. Return brief exact quotes with source URLs, at most 25 quoted words per source."
+let pick = resume webChat <+> cherrypicker page
+evid <- run cfg pick "Evidence of teamwork or workflow automation"
 evid
 ```
 
-These are two model calls in the **same session**. `page` contains short retrieved excerpts with URLs;
-a string such as `"extract text from https://…"` is only an instruction until
-sent to the model. Cherrypicker returns exact excerpts from the supplied text,
-with locally validated coordinates. It does not fetch a URL by itself.
-`evid` renders as a table without another call. New sessions pick up changed
-defaults; rebuild combined commands after changing their settings.
+Both calls use the same session. A URL-containing request is an instruction until executed.
+Cherrypicker selects only from supplied context; it does not fetch pages. Coordinates are 1-based rows and whitespace-separated words, inclusive at both ends.
+Web search is available by default; content-only formatting, trimming, and selection need no new sources.
 
 ## Rubrics and scores
 
 ```haskell
-let website = "https://sapiens4.ai/"
-let input = "Assess the quality, usefulness, and credibility of this website: " ++ website
-rub <- rubric 10 input
-rub
-
-assessment <- judge rub input
-assessment
-export "assessment.json" assessment
+let subject = "Assess the quality and usefulness of https://sapiens4.ai/"
+rub <- run cfg (rubric 10) subject
+assessment <- run cfg (judge rub <+> trim 300) subject
+totalScore (value assessment)
+judgments (judgment (value assessment))
 ```
 
-`rubric` targets the actual website, product, artifact, or document described by
-the request. For a website, criteria concern the site's content, evidence,
-accuracy, usefulness, accountability, and functionality—not the completeness of
-a review. A report is the target only when you explicitly ask to grade a report.
+Rubric criteria concern the subject itself. Judge inspects referenced sources; unknown evidence becomes `Nothing` (JSON `null`, displayed as “maybe”).
+Haskell preserves row identity and order and calculates:
 
-`judge` investigates the referenced subject using available tools. For a URL,
-it opens the site and relevant pages and checks evidence against the rubric.
-Both prompts enable live web search. A URL or investigation request is enough;
-you do not need to generate a report with `call` first. Existing rubric values
-and combined commands capture old instructions: rebuild them after this update.
-
-Blocked access or insufficient evidence produces `null` with low confidence,
-rather than an unsupported `false`. Unknown answers receive half credit (`0.5`), weighted by importance and confidence;
-**a low total can still reflect insufficient evidence, not demonstrated poor quality**.
-Inspect the `answer` column before interpreting the total. Scores measure the
-selected criteria, not a probability of AI authorship; AI use alone is not a
-failure. Inspecting the subject does not authorize making changes to it.
-
-Rubric JSON has a `criteria` array. Each row contains `criteria`, `question`,
-and `importance`. Importance is `low`, `med`, `high`, or `crucial` (`high` is
-the canonical spelling of “hight”). Questions are yes/no questions where yes
-means the criterion is satisfied.
-
-Judgment preserves every rubric row and its order, adding `answer`
-(`true`, `false`, or `null` for maybe), `confidence`, and `score`. Its JSON also
-includes `total`. Haskell calculates scores after validating the model output:
-
-```text
-importance: low=0.3, med=0.5, high=0.8, crucial=1.0
-confidence: low=0.33, med=0.66, high=0.99
-answer:     true=1, false=0, null/maybe=0.5
-
+```
+importance: low=.3, med=.5, high=.8, crucial=1
+confidence: low=.33, med=.66, high=.99
+answer: true=1, false=0, maybe=.5
 row score = importance × confidence × answer
-     total = sum(row scores) / N
+total = sum(row scores) / N
 ```
 
-Recalculate an existing judgment without another model call with
-`assessment <- rescore assessment`. For a saved origin, use
-`loadOrigin "assessment.origin" >>= rescore`.
+N includes uncertain rows. The maximum is .99. Low scores can reflect missing evidence; inspect verdicts before interpreting them.
+`rescore previous` returns `Either String (Output Assessment)` locally without calling a model.
 
-N includes uncertain rows. The maximum possible score is **0.99**. No rounding
-or scores are delegated to the model. Malformed JSON, a wrong row count, or
-changed rubric rows raise an error rather than silently accepting a bad result.
+`jeff` passes the schema to Codex and parses JSON locally. Use `decodeOutput decoder output` for application-specific validation and an `Output YourType` with preserved history.
+JSON parsing uses Aeson and rejects duplicate keys, malformed input, and non-finite numbers. The public JSON AST retains its existing `Double` numbers; use strings for exact money or large IDs.
+Action/program payloads validate model reports, not independent proof of tool success. File receipts describe actual writes and UTF-8 byte counts.
 
-Use `criteria (value rub)`, `judgments (judgment (value assessment))`, and
-`totalScore (value assessment)` to read typed data. `text output` gives JSON;
-`origin output` includes full history, including for `answer`.
-
-## Working with typed outputs
+## Configuration and failures
 
 ```haskell
-decision <- answer "Is 2 + 2 equal to 4?"
-case value decision of
-  Just True -> putStrLn "yes"
-  Just False -> putStrLn "no"
-  Nothing -> putStrLn "uncertain"
-
-assessment <- judge rub input
-print (totalScore (value assessment))
-mapM_ (print . verdict) (judgments (judgment (value assessment)))
-
-selected <- cherrypicker input "requirements"
-mapM_ (print . start) (excerpts (value selected))
-
-receipt <- export "assessment.json" assessment
-print (writtenPath (value receipt), writtenBytes (value receipt))
+let debug = configure defaults {model = Just "gpt-6.1-terra"} cfg
+run debug call "Hello"
+run (quiet cfg) call "Return silently"
+run cfg (yolo act) "Do the authorized task"
 ```
 
-`Output` is abstract. The command validates the response before returning its
-payload; malformed responses raise `InvalidResult`. `CommanderError` also
-covers configuration, execution, concurrent file changes, and trim failures.
-Use `try`/`catch` from `Control.Exception` at your application's boundary.
+Precedence: global TOML settings, command settings, explicit `configure` overrides. Options are immutable; independent configs cannot interfere.
+Extra CLI arguments are argv entries, never shell fragments. CLI progress and system logs stay hidden; failures retain diagnostics.
+Use `try`/`catch` with `CommanderError` at application boundaries. File updates check for concurrent changes before atomic replacement.
+Origins may contain all prompts and responses; save them only where that content should be stored.
 
-`Completion` is `Done | Partial | Blocked`; `CheckOutcome` is
-`Passed | Failed | NotRun`. Action/program payloads are validated **reports**
-from the model, not independent proof that an action or test succeeded.
-Cherrypicker verifies every excerpt against its coordinates locally. File
-receipts describe actual local writes, with UTF-8 byte counts.
+## Setup and notebooks
 
-`jeff` and `jsonify` return the JSON ADT (`JObject`, `JArray`, `JString`,
-`JNumber`, `JBool`, `JNull`). A runtime JSON schema cannot determine a Haskell
-type at compile time. Use a decoder for your domain:
+Requires GHC, Cabal, and an authenticated Codex CLI. GHC 9.12+ enables triple quotes; tested with 9.14.1.
+Aeson is the one additional core library, replacing the handwritten JSON parser. Install dependencies into a local, ignored package environment:
 
-```haskell
-newtype Project = Project { projectName :: String } deriving Show
-let decodeProject (JObject fields) = case lookup "name" fields of
-      Just (JString name) -> Right (Project name)
-      _ -> Left "Missing name"
-    decodeProject _ = Left "Expected object"
-
-raw <- jeff schema input
-let project = decodeOutput decodeProject raw
--- project :: Either String (Output Project)
+```sh
+cabal install --lib aeson bytestring containers text time directory filepath process parsec --package-env .
+ghci Commander4.hs
+runghc -i. examples/Example.hs
+python3 scripts/test.py
 ```
 
-`decodeOutput` is local and preserves provenance. It also accepts `load` output
-or a saved origin. `jeff` passes the schema to Codex; the wrapper always parses
-JSON, while your decoder enforces application invariants. JSON numbers currently
-use `Double`; represent exact monetary values or large identifiers as strings.
-See `examples/TypedOutputs.hs` for a complete compiled example.
-
-**Migration:** `value` unwraps the payload; `judge`/`rescore` now return a named
-`Assessment` instead of a tuple. Rebuild existing `<+>` bindings after reloading.
-Saved origin files remain compatible. `loadOrigin`, `decorate`, text joins, and
-`history` retain the generic `Result` representation because they do not know a
-command's output schema.
-
-## Prompt composition and strings
-
-```haskell
-shortCall <- call <+> trim 100 <+> format "markdown"
-shortCall (toResult "Explain the tradeoffs of local storage.")
-
-review <- judge criteriaSet <+> trim 200 <+> format "markdown"
-review (toResult "Implementation evidence…")
-```
-
-Building with `<+>` makes no model call. Applying the function combines the
-instructions into **one initial call**. The returned `Output` keeps the structured
-payload: `judge criteriaSet <+> trim 200 <+> format "markdown"` returns
-`Output Assessment`. Text modifiers preserve a structured payload; otherwise
-the rightmost command determines the type. Conflicting schemas fail before a
-model call. Commands validate JSON and calculate scores locally. JSON schemas take
-precedence over presentation instructions; the notebook renders their tables
-locally. Incompatible schemas are rejected. A trim limit may require additional
-turns in that same session. Very small limits can be impossible for a full table.
-
-```haskell
-"first line" <+> "second line"  -- Result joined with a newline
-"hello " ++ "world"            -- ordinary Haskell String concatenation
-trim 100 input >>= format "markdown"  -- two separate model calls
-```
-
-`<+>` accepts all prompt commands with their fixed arguments supplied first.
-Use `resume chat` as the session operand. Creating a session and local operations
-(`load`, `export`) remain separate operations.
-Use `toResult input` when passing a plain string to a combined function.
-String functions work on `text result`; `decorate f result` applies one while
-retaining history.
-
-Triple quotes are enabled by default in the notebook:
-
-```haskell
-let input = """
-  Paste multiple lines here.
-  Keep your Markdown tables, lists, and paragraphs.
-  """
-```
-
-GHC 9.12+ supports this syntax with `:set -XMultilineStrings` in GHCi or
-`{-# LANGUAGE MultilineStrings #-}` in a source file. Shared indentation is
-removed; ordinary Haskell backslash escapes still apply.
-
-## Trim behavior
-
-`trim` never slices text. An overlong answer triggers a request to shorten it
-using `codex exec resume <exact-session-id>`. The retry prompt preserves Markdown,
-complete sentences, table rows, and code fences. All versions remain in history.
-After three unsuccessful correction turns, `TrimLimitExceeded` retains the
-complete last result. A missing ID or ephemeral session raises
-`TrimRetryUnavailable`. Edit `[commands.trim].retry_prompt` to adjust the rewrite
-instructions. The wrapper validates word count; Markdown preservation and
-semantic quality remain model instructions.
-
-## Files
-
-- `Commander4-Playground.ipynb` — your working notebook.
-- `Commander4.ipynb` — runnable command examples.
-- `Commander4.hs` and `prompts.toml` — DSL implementation and prompts.
-- `examples/` — standalone Haskell examples.
-- `results/` — your local outputs and origin histories (ignored by Git).
-- `support/` — notebook rendering adapter, loaded automatically.
-- `Start-Commander4.command` — notebook launcher.
-
-Compiler artifacts and test state live in `.build/` (ignored by Git).
-For manual reloads or terminal builds, use the output-directory flags below to
-keep this folder clean.
-
-## Notebook and terminal
-
-For terminal use, install GHC and the Codex CLI, authenticate Codex, and run the
-commands below from the repository root. GHC 9.12+ is required for triple-quoted
-strings in these examples; this project was tested with GHC 9.14.1.
-
-For notebooks, install JupyterLab and a working IHaskell kernel first. Then:
+For notebooks, first install JupyterLab and a working IHaskell kernel using the same GHC version:
 
 ```sh
 python3 -m pip install jupyterlab jupyter-client
@@ -300,79 +165,35 @@ python3 scripts/install_kernel.py --base-kernel haskell
 python3 -m jupyterlab Commander4-Playground.ipynb
 ```
 
-Use `jupyter kernelspec list` to find your IHaskell kernel's name if it is not
-`haskell`. The installer reuses that kernel's executable, package environment,
-and GHC configuration; it does not install or compile IHaskell. It adds
-Commander4's startup configuration and creates a `commander4-haskell` kernel.
-On macOS, `Start-Commander4.command` opens the playground after setup.
-`Commander4.ipynb` contains examples for every command. The **Haskell · Commander4**
-kernel loads the module, triple quotes, and Markdown display automatically.
-Only the final returned value displays; intermediate model answers stay silent.
-Rubrics and assessments render as tables. CLI logs are suppressed.
+The installer reuses IHaskell, exposes the locally installed Aeson package, and loads Commander4, Markdown display, triple quotes, and an explicit quiet `cfg` binding.
+Model commands return values for rich display; intermediate bound results remain silent.
+After changing templates: `cfg <- enableNotebookOutput`. After changing Haskell: reload and bind `cfg` again.
 
 ```haskell
--- After editing the module, run these in separate notebook cells:
-:set -odir .build/notebook -hidir .build/notebook
-:reload
-
-import Commander4Notebook
-enableNotebookOutput
-:set -XMultilineStrings
+let input = """
+  Paste multiple lines here.
+  Markdown tables, lists, and paragraphs are allowed.
+  """
+run cfg call input
 ```
 
-In a terminal, from this directory:
+The core is one file. The existing `support/Commander4Notebook.hs` only adapts display for IHaskell.
+`Commander4.ipynb` has every command; `Commander4-Playground.ipynb` is the working notebook.
+Examples are in `examples/`; generated files belong in ignored `results/`; compiler/test artifacts go in `.build/`.
+Tests use fake Codex processes and compile examples without making model calls.
 
-```sh
-ghci Commander4.hs
-runghc -i. examples/Example.hs
-mkdir -p .build/examples
-ghc -i. -outputdir .build/examples examples/Example.hs -o .build/examples/commander-example
-```
+## Migration from executable command functions
 
-Codex must be installed and authenticated. Core Commander4 uses only packages
-shipped with GHC; notebook display additionally needs the installed IHaskell
-kernel. Default model: Terra with low reasoning effort, configured in
-`prompts.toml`. The config is read on invocation. Combined commands snapshot
-instructions when built; rebuild them after changing templates.
+- `answer input` → `run cfg answer input`
+- `review <- judge rub <+> trim 200` → `let review = judge rub <+> trim 200`
+- `review input` → `run cfg review input`
+- `load path` → `run cfg (load path) ""`
+- `info command` → `info cfg command` (pure)
+- `withOptions opts action` → `run (configure opts cfg) command input`
+- `using path action` → `cfg <- loadConfig path`, then `run cfg ...`
+- `quiet action` / `refined action` → execute with `quiet cfg`, display the final value
+- `setResultPrinter` is removed; presentation belongs to the caller or notebook adapter.
 
-## Local helpers and options
+## Measured refactor
 
-```haskell
-info trim                 -- type, prompt, retry prompt, implementation
-info rubric
-info "session"
-info review               -- captured combined instructions
-
-withOptions defaults {model = Just "MODEL"} (call "Hello")
-withOptions defaults {extraArgs = ["--sandbox", "read-only"]} (call "Inspect")
-using "other-prompts.toml" (call "Hello")
-quiet (call "No automatic terminal printing")
-
-origin result
-saveOrigin "result.origin" result
-saved <- loadOrigin "result.origin"
-```
-
-`Options` supports executable, model, reasoning effort, working directory,
-sandbox, schema, output visibility, and extra argv entries. Arguments are passed
-as an argv list, never through a shell. `withOptions` scopes are thread-local.
-Origins can contain the full prompt, output, and previous context; save them
-only where you want that content stored. File updates are atomic and reject
-concurrent changes. `act` and `make` use the tools and permissions available to
-the Codex subprocess; they cannot guarantee access to app-only connectors.
-
-## Tests
-
-From the repository root:
-
-```sh
-python3 scripts/test.py
-```
-
-The regression tests use a fake Codex executable. They make no model calls and
-cover typed outputs, JSON validation, exact excerpts, scoring, session reuse,
-trim retries, prompt composition, file receipts, and provenance. The example
-programs are also compiled without running their model calls.
-
-Notebooks are committed with outputs cleared. Local results, origins, virtual
-environments, checkpoints, and build artifacts are ignored by Git.
+Core size: 1,813 → 1388 physical lines (23.4% reduction). The estimated 800–1,000-line target was not reached. Global mutable variables: 4 → 0. `unsafePerformIO` uses: 4 → 0. The core remains one file; validators, process transport, history, and file protections remain in that file.
