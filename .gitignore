@@ -6,8 +6,7 @@
 .ghc.environment.*
 
 # Compiled agent programs and GHC build artifacts
-/agent/brain/bin/
-/agent/brain/build/
+/agent/**/compiled/
 /agent/**/*.o
 /agent/**/*.hi
 /agent/**/*.dyn_o
@@ -22,8 +21,11 @@
 /agent/brain/claiming-*/
 
 # Mutable automaton state and unfinished atomic writes
-/agent/brain/automatas/*/auto-*.state.json
+/agent/brain/automatas/*/*.state.json
 /agent/**/*.tmp
 
 # Mock upstream request queue and delivery receipts
 /agent/brain/mock-services/
+
+# Independently versioned automata repository
+/agent/brain/automatas/

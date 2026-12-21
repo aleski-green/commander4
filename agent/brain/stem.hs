@@ -41,7 +41,7 @@ init folder = do
   let brainFolder = takeDirectory registry
   let root = takeDirectory brainFolder
   exists <- doesDirectoryExist absolute
-  binary <- doesFileExist (root </> "brain/bin" </> ("auto-" ++ label))
+  binary <- doesFileExist (automatonBinaryPath root label)
   case exists && binary && takeFileName registry == "automatas" && takeFileName brainFolder == "brain" of
     False -> fail "Expected a compiled automaton in agent/brain/automatas/NAME"
     True -> do
@@ -53,7 +53,7 @@ run (Automata brain label) = pulseUsing (Just [label]) brain
 
 readState :: Automata -> IO A.Value
 readState (Automata (Brain root _) label) = do
-  saved <- readJSON (root </> "brain/automatas" </> label </> ("auto-" ++ label ++ ".state.json"))
+  saved <- readJSON (automatonStatePath root label)
   case ATypes.parseEither (A.withObject "saved state" payload) saved of
     Left problem -> fail problem
     Right value -> pure value
@@ -66,7 +66,7 @@ status (Brain root _) = do
   mapM readState names
   where
     readState name = do
-      value <- readJSON (root </> "brain/automatas" </> name </> ("auto-" ++ name ++ ".state.json"))
+      value <- readJSON (automatonStatePath root name)
       pure (name, value)
 
 active :: FilePath -> IO [String]
@@ -123,7 +123,7 @@ dispatch root batch names = launch names []
         True -> pure ()
         False -> fail "Automaton failed; batch remains pending for retry"
     launch (name : rest) children = do
-      let binary = root </> "brain/bin" </> ("auto-" ++ name)
+      let binary = automatonBinaryPath root name
       withCreateProcess (proc binary [root, batch]) (continue rest children)
     continue rest children _ _ _ child = launch rest (child : children)
 

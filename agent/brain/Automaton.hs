@@ -52,7 +52,7 @@ proceed :: (A.FromJSON event, A.ToJSON event, A.FromJSON memory, A.ToJSON memory
 proceed automaton root batch = do
   let label = name automaton
   let batchId = takeFileName batch
-  let statePath = root </> "brain/automatas" </> label </> ("auto-" ++ label ++ ".state.json")
+  let statePath = automatonStatePath root label
   let planPath = batch </> (label ++ ".plan.json")
   exists <- doesFileExist statePath
   saved <- case exists of

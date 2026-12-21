@@ -63,3 +63,11 @@ unixMillis time = floor (utcTimeToPOSIXSeconds time * 1000)
 
 stamp :: UTCTime -> String
 stamp time = show (unixMillis time)
+
+automatonStatePath :: FilePath -> String -> FilePath
+automatonStatePath root name =
+  root </> "brain/automatas" </> name </> (name ++ ".state.json")
+
+automatonBinaryPath :: FilePath -> String -> FilePath
+automatonBinaryPath root name =
+  root </> "brain/automatas" </> name </> "compiled" </> ("auto-" ++ name)
