@@ -1,4 +1,11 @@
-module Demo (publishMock) where
+module Demo (publishMock, printJSON) where
+import qualified Data.Aeson as A
+import qualified Data.Aeson.Key as Key
+import qualified Data.Aeson.KeyMap as KeyMap
+import qualified Data.ByteString.Lazy as BL
+import qualified Data.Text.Encoding as Text
+import Data.Foldable (toList)
+import Data.List (intercalate)
 import qualified Data.Text.IO as T
 import Data.Time
 import Spool (stamp)
@@ -34,3 +41,17 @@ publishMock root = do
           renameFile writing ready
         _ -> fail ("Missing mock: " ++ name)
       publish fields rest
+
+-- Presentation only: Aeson still handles JSON strings, numbers and escaping.
+printJSON :: A.ToJSON a => a -> IO ()
+printJSON value = putStrLn (pretty 0 (A.toJSON value))
+  where
+    pretty level (A.Object fields) = block level "{" "}" (map (field level) (KeyMap.toList fields))
+    pretty level (A.Array items) = block level "[" "]" (map (pretty (level + 1)) (toList items))
+    pretty _ scalar = Text.unpack (Text.decodeUtf8 (BL.toStrict (A.encode scalar)))
+    field level (key, item) = pretty level (A.String (Key.toText key)) ++ ": " ++ pretty (level + 1) item
+    block _ opening closing [] = opening ++ closing
+    block level opening closing items =
+      let indent = replicate (2 * (level + 1)) ' '
+          ending = replicate (2 * level) ' '
+      in opening ++ "\n" ++ indent ++ intercalate (",\n" ++ indent) items ++ "\n" ++ ending ++ closing
