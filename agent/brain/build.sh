@@ -19,13 +19,13 @@ for name in counter daily-counter unique-counter; do
   folder="agent/brain/automatas/$name"
   binary="$folder/compiled/auto-$name"
   mkdir -p "$folder/compiled"
-  ghc -O1 -dynamic -threaded -iagent/brain -outputdir "$folder/compiled/build" \
+  ghc -O1 -dynamic -threaded -iagent/brain -iagent/demo -outputdir "$folder/compiled/build" \
     "$folder/$name.auto.hs" "$folder/$name.state.hs" \
     "$folder/effectors/$name.bot.hs" "$folder/effectors/$name.call.hs" \
     "$folder"/extractors/*.ext.hs "$folder"/utils/*.hs -o "$binary.next"
   finish_binary "$binary"
 done
 mkdir -p agent/brain/compiled
-ghc -O1 -dynamic -threaded -iagent/brain -outputdir agent/brain/compiled/build \
+ghc -O1 -dynamic -threaded -iagent/brain -iagent/demo -outputdir agent/brain/compiled/build \
   agent/brain/brain.hs agent/brain/stem.hs -o agent/brain/compiled/brain.next
 finish_binary agent/brain/compiled/brain

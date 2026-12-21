@@ -24,10 +24,10 @@ data Request = Request
   } deriving (Show, Eq, Generic, A.FromJSON, A.ToJSON)
 
 -- Acceptance is a durable mock queue write, not the upstream result.
--- The request ID is supplied by the runner and is stable across batch retries.
+-- The request ID is supplied by the runner for this pulse.
 enqueue :: FilePath -> Request -> IO Pending
 enqueue root request = do
-  let path = root </> "brain/mock-services/requests" </> (id request ++ ".json")
+  let path = root </> "demo/mock-services/requests" </> (id request ++ ".json")
   exists <- doesFileExist path
   case exists of
     False -> writeJSON path request
@@ -38,7 +38,7 @@ enqueue root request = do
 
 requests :: FilePath -> IO [Request]
 requests root = do
-  let folder = root </> "brain/mock-services/requests"
+  let folder = root </> "demo/mock-services/requests"
   createDirectoryIfMissing True folder
   files <- listDirectory folder
   mapM readJSON [folder </> file | file <- sort files, takeExtension file == ".json"]
@@ -52,7 +52,7 @@ advance root names = do
   where
     active request = elem (automaton request) names
     advanceOne request = do
-      let base = root </> "brain/mock-services"
+      let base = root </> "demo/mock-services"
       let filename = id request ++ ".json"
       let startedPath = base </> "started" </> filename
       let responsePath = base </> "responses" </> filename
@@ -76,7 +76,7 @@ advance root names = do
                   writeJSON responsePath reply
                   pure reply
               let time = show (timestamp response)
-              let destination = root </> "inbox" </> (time ++ "-" ++ time ++ ".mock-" ++ id request ++ ".dump.jsonl")
+              let destination = root </> "data/inbox" </> (time ++ "-" ++ time ++ ".mock-" ++ id request ++ ".dump.jsonl")
               let writing = destination ++ ".dump_.jsonl"
               let row = T.decodeUtf8 (B.toStrict (A.encode response))
               writeLines writing [row]

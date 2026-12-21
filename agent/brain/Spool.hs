@@ -20,6 +20,7 @@ data Selection = Selection { source :: FilePath, line :: Int }
   deriving (Show, Eq, Generic, A.FromJSON, A.ToJSON)
 
 data Row = Row { position :: Selection, json :: T.Text }
+  deriving (Show, Generic, A.FromJSON, A.ToJSON)
 
 extract :: A.FromJSON a => T.Text -> Maybe a
 extract = A.decodeStrictText
@@ -43,16 +44,14 @@ atomicWrite path bytes = do
 
 writeLines path rows = atomicWrite path (Data.Text.Encoding.encodeUtf8 (T.unlines rows))
 
-readRows :: FilePath -> IO [Row]
-readRows batch = do
-  names <- listDirectory (batch </> "input")
-  groups <- mapM readFileRows (sort names)
+readRows :: FilePath -> [FilePath] -> IO [Row]
+readRows folder names = do
+  groups <- mapM readFileRows names
   pure (concat groups)
   where
     readFileRows name = do
-      contents <- T.readFile (batch </> "input" </> name)
-      let rows = zipWith (makeRow name) [1..] (T.lines contents)
-      pure rows
+      contents <- T.readFile (folder </> name)
+      pure (zipWith (makeRow name) [1..] (T.lines contents))
     makeRow name number value = Row (Selection name number) value
 
 -- JSON events carry integer milliseconds since the Unix epoch.

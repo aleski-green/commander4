@@ -20,7 +20,7 @@ import qualified Data.Text as Text
 -- Producers write .dump_.jsonl, close it, then rename to .dump.jsonl.
 publishMock :: FilePath -> IO ()
 publishMock root = do
-  contents <- T.readFile (root </> "dump.mocks.toml")
+  contents <- T.readFile (root </> "demo/dump.mocks.toml")
   case Toml.parseTOML "dump.mocks.toml" contents of
     Right (Toml.Table fields) -> publish fields ["mixed_batch", "archive_only"]
     _ -> fail "Invalid dump.mocks.toml"
@@ -32,7 +32,7 @@ publishMock root = do
           now <- getCurrentTime
           let origin = name ++ "-" ++ stamp now
           let filename = "1797724800000-1797724802000." ++ origin
-          (temporary, handle) <- openTempFile (root </> "inbox") (filename ++ "-")
+          (temporary, handle) <- openTempFile (root </> "data/inbox") (filename ++ "-")
           let writing = temporary ++ ".dump_.jsonl"
           let ready = temporary ++ ".dump.jsonl"
           renameFile temporary writing

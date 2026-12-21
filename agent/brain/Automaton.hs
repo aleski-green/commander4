@@ -6,6 +6,7 @@ import Effects
 import qualified AttentionTrigger
 import qualified BotService
 import qualified Data.Aeson as A
+import qualified Data.ByteString.Lazy.Char8 as B
 import Data.Text (Text)
 import Data.Maybe (mapMaybe)
 import Data.List (nubBy)
@@ -28,15 +29,6 @@ data Automaton event memory = Automaton
 
 data Saved memory = Saved
   { state :: AgentState memory
-  , processedBatches :: [String]
-  } deriving (Generic, A.FromJSON, A.ToJSON)
-
--- Persist decisions and selections before dispatch, so a retry uses the same plan.
-data Plan event = Plan
-  { selections :: [Selection]
-  , inputs :: [event]
-  , replies :: [Response]
-  , effects :: [Effect]
   } deriving (Generic, A.FromJSON, A.ToJSON)
 
 runAutomaton :: (A.FromJSON event, A.ToJSON event, A.FromJSON memory, A.ToJSON memory)
@@ -44,42 +36,33 @@ runAutomaton :: (A.FromJSON event, A.ToJSON event, A.FromJSON memory, A.ToJSON m
 runAutomaton automaton = do
   args <- getArgs
   case args of
-    [root, batch] -> proceed automaton root batch
-    _ -> fail ("Usage: auto-" ++ name automaton ++ " AGENT_ROOT BATCH_DIRECTORY")
+    [root, batch] -> do
+      input <- B.getContents
+      case A.eitherDecode input of
+        Left problem -> fail problem
+        Right rows -> proceed automaton root batch rows
+    _ -> fail ("Usage: auto-" ++ name automaton ++ " AGENT_ROOT PULSE_ID (JSON rows on stdin)")
 
 proceed :: (A.FromJSON event, A.ToJSON event, A.FromJSON memory, A.ToJSON memory)
-        => Automaton event memory -> FilePath -> FilePath -> IO ()
-proceed automaton root batch = do
+        => Automaton event memory -> FilePath -> String -> [Row] -> IO ()
+proceed automaton root batchId rows = do
   let label = name automaton
-  let batchId = takeFileName batch
   let statePath = automatonStatePath root label
-  let planPath = batch </> (label ++ ".plan.json")
   exists <- doesFileExist statePath
   saved <- case exists of
     True -> readJSON statePath
-    False -> pure (Saved (initial automaton) [])
-  planned <- doesFileExist planPath
-  plan <- case planned of
-    True -> readJSON planPath
-    False -> do
-      rows <- readRows batch
-      let chosen = mapMaybe select rows
-      let responses = mapMaybe (receive (state saved)) rows
-      let selected = [position row | row <- rows, selectedRow row chosen responses]
-      let completed = nubBy sameRequest (map snd responses)
-      let current = resolve (state saved) completed
-      let decisions = concat [effector current (map snd chosen) | effector <- autoEffectors automaton]
-      let value = Plan selected (map snd chosen) completed decisions
-      writeJSON planPath value
-      pure value
-  case elem batchId (processedBatches saved) of
-    True -> pure ()
-    False -> do
-      results <- execute root label batchId (effects plan)
-      let outcome = Outcome (inputs plan) results (replies plan)
-      let next = autoMutator automaton (state saved) outcome
-      writeJSON statePath (Saved next (batchId : processedBatches saved))
-  writeJSON (batch </> (label ++ ".selected.json")) (selections plan)
+    False -> pure (Saved (initial automaton))
+  let chosen = mapMaybe select rows
+  let responses = mapMaybe (receive (state saved)) rows
+  let selected = [position row | row <- rows, selectedRow row chosen responses]
+  let completed = nubBy sameRequest (map snd responses)
+  let current = resolve (state saved) completed
+  let decisions = concat [effector current (map snd chosen) | effector <- autoEffectors automaton]
+  results <- execute root label batchId decisions
+  let outcome = Outcome (map snd chosen) results completed
+  let next = autoMutator automaton (state saved) outcome
+  writeJSON statePath (Saved next)
+  B.putStrLn (A.encode selected)
   where
     select row = do
       event <- firstMatch (autoExtractors automaton) (json row)

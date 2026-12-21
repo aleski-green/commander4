@@ -12,20 +12,17 @@
 /agent/**/*.dyn_o
 /agent/**/*.dyn_hi
 
-# Runtime event files and pulse bookkeeping
-/agent/inbox/*
-/agent/stream/*
-/agent/archive/*
-/agent/brain/pending/
-/agent/brain/finished/
-/agent/brain/claiming-*/
+# Runtime event files
+/agent/data/inbox/*
+/agent/data/stream/*
+/agent/data/archive/*
 
 # Mutable automaton state and unfinished atomic writes
 /agent/brain/automatas/*/*.state.json
 /agent/**/*.tmp
 
 # Mock upstream request queue and delivery receipts
-/agent/brain/mock-services/
+/agent/demo/mock-services/
 
 # Independently versioned automata repository
 /agent/brain/automatas/
