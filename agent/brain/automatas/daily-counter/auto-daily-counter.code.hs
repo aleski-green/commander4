@@ -3,7 +3,6 @@ module Main where
 
 import Automaton hiding (event, timestamp)
 import qualified Data.Aeson as A
-import Data.Text (Text)
 import GHC.Generics (Generic)
 import qualified Data.Map.Strict as M
 
@@ -15,20 +14,34 @@ data Memory = Memory { countsByDay :: M.Map String Integer, attentionReplies :: 
 
 type State = AgentState Memory
 
-extractor :: Text -> Maybe Event
-extractor json = do
+extractVisit :: JSON -> Maybe Event
+extractVisit json = do
   decoded <- extract @Event json
   case event decoded of
     "visit" -> Just decoded
     _ -> Nothing
 
-effector :: State -> [Event] -> [Effect]
-effector state events = case isAwaiting state of
+extractPageview :: JSON -> Maybe Event
+extractPageview json = do
+  decoded <- extract @Event json
+  case event decoded of
+    "pageview" -> Just decoded
+    _ -> Nothing
+
+requestAttention :: State -> [Event] -> [Effect]
+requestAttention state events = case isAwaiting state of
+  True -> []
+  False -> case events of
+    [] -> []
+    _ -> [AttentionCall ("Review visits to " ++ show (map path events))
+                       (Just "Recent visit events from stream")]
+
+waitingOrIdle :: State -> [Event] -> [Effect]
+waitingOrIdle state events = case isAwaiting state of
   True -> [Await]
   False -> case events of
     [] -> [Idle]
-    _ -> [AttentionCall ("Review visits to " ++ show (map path events))
-                       (Just "Recent visit events from stream")]
+    _ -> []
 
 mutator :: State -> Outcome Event -> State
 mutator state outcome =
@@ -45,7 +58,7 @@ main :: IO ()
 main = runAutomaton Automaton
   { name = "daily-counter"
   , initial = Memory M.empty 0
-  , extractEvent = extractor
-  , decideEffects = effector
-  , updateState = mutator
+  , autoExtractors = [extractVisit, extractPageview]
+  , autoEffectors = [requestAttention, waitingOrIdle]
+  , autoMutator = mutator
   }

@@ -3,7 +3,6 @@ module Main where
 
 import Automaton hiding (event, timestamp)
 import qualified Data.Aeson as A
-import Data.Text (Text)
 import GHC.Generics (Generic)
 
 data Event = Event { timestamp :: UnixMillis, event :: String }
@@ -14,11 +13,18 @@ data Memory = Memory { count :: Integer }
 
 type State = AgentState Memory
 
-extractor :: Text -> Maybe Event
-extractor json = do
+extractCounter :: JSON -> Maybe Event
+extractCounter json = do
   decoded <- extract @Event json
   case event decoded of
     "counter" -> Just decoded
+    _ -> Nothing
+
+extractIncrement :: JSON -> Maybe Event
+extractIncrement json = do
+  decoded <- extract @Event json
+  case event decoded of
+    "counter.increment" -> Just decoded
     _ -> Nothing
 
 effector :: State -> [Event] -> [Effect]
@@ -34,7 +40,7 @@ main :: IO ()
 main = runAutomaton Automaton
   { name = "counter"
   , initial = Memory 0
-  , extractEvent = extractor
-  , decideEffects = effector
-  , updateState = mutator
+  , autoExtractors = [extractCounter, extractIncrement]
+  , autoEffectors = [effector]
+  , autoMutator = mutator
   }

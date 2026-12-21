@@ -3,7 +3,6 @@ module Main where
 
 import Automaton hiding (event, timestamp)
 import qualified Data.Aeson as A
-import Data.Text (Text)
 import GHC.Generics (Generic)
 import qualified Data.Set as S
 
@@ -15,19 +14,33 @@ data Memory = Memory { uniqueCount :: Integer, seenUsers :: [String], botReplies
 
 type State = AgentState Memory
 
-extractor :: Text -> Maybe Event
-extractor json = do
+extractSignup :: JSON -> Maybe Event
+extractSignup json = do
   decoded <- extract @Event json
   case event decoded of
     "signup" -> Just decoded
     _ -> Nothing
 
-effector :: State -> [Event] -> [Effect]
-effector state events = case isAwaiting state of
+extractUserCreated :: JSON -> Maybe Event
+extractUserCreated json = do
+  decoded <- extract @Event json
+  case event decoded of
+    "user.created" -> Just decoded
+    _ -> Nothing
+
+requestBot :: State -> [Event] -> [Effect]
+requestBot state events = case isAwaiting state of
+  True -> []
+  False -> case events of
+    [] -> []
+    _ -> [BotCall "welcome-users" (Just ("User data for " ++ show (map userid events)))]
+
+waitingOrIdle :: State -> [Event] -> [Effect]
+waitingOrIdle state events = case isAwaiting state of
   True -> [Await]
   False -> case events of
     [] -> [Idle]
-    _ -> [BotCall "welcome-users" (Just ("User data for " ++ show (map userid events)))]
+    _ -> []
 
 mutator :: State -> Outcome Event -> State
 mutator state outcome =
@@ -43,7 +56,7 @@ main :: IO ()
 main = runAutomaton Automaton
   { name = "unique-counter"
   , initial = Memory 0 [] 0
-  , extractEvent = extractor
-  , decideEffects = effector
-  , updateState = mutator
+  , autoExtractors = [extractSignup, extractUserCreated]
+  , autoEffectors = [requestBot, waitingOrIdle]
+  , autoMutator = mutator
   }

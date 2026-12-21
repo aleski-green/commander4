@@ -1,5 +1,5 @@
 {-# LANGUAGE DeriveGeneric, DeriveAnyClass #-}
-module Automaton (Automaton(..), runAutomaton, extract, UnixMillis, module Effects) where
+module Automaton (Automaton(..), runAutomaton, extract, JSON, UnixMillis, module Effects) where
 
 import Spool
 import Effects
@@ -15,12 +15,15 @@ import System.Environment (getArgs)
 import System.FilePath
 import Control.Exception (try, IOException)
 
+-- Raw JSON text, decoded by each extractor.
+type JSON = Text
+
 data Automaton event memory = Automaton
   { name :: String
   , initial :: memory
-  , extractEvent :: Text -> Maybe event
-  , decideEffects :: AgentState memory -> [event] -> [Effect]
-  , updateState :: AgentState memory -> Outcome event -> AgentState memory
+  , autoExtractors :: [JSON -> Maybe event]
+  , autoEffectors :: [AgentState memory -> [event] -> [Effect]]
+  , autoMutator :: AgentState memory -> Outcome event -> AgentState memory
   }
 
 data Saved memory = Saved
@@ -65,7 +68,7 @@ proceed automaton root batch = do
       let selected = [position row | row <- rows, selectedRow row chosen responses]
       let completed = nubBy sameRequest (map snd responses)
       let current = resolve (state saved) completed
-      let decisions = decideEffects automaton current (map snd chosen)
+      let decisions = concat [effector current (map snd chosen) | effector <- autoEffectors automaton]
       let value = Plan selected (map snd chosen) completed decisions
       writeJSON planPath value
       pure value
@@ -74,12 +77,12 @@ proceed automaton root batch = do
     False -> do
       results <- execute root label batchId (effects plan)
       let outcome = Outcome (inputs plan) results (replies plan)
-      let next = updateState automaton (state saved) outcome
+      let next = autoMutator automaton (state saved) outcome
       writeJSON statePath (Saved next (batchId : processedBatches saved))
   writeJSON (batch </> (label ++ ".selected.json")) (selections plan)
   where
     select row = do
-      event <- extractEvent automaton (json row)
+      event <- firstMatch (autoExtractors automaton) (json row)
       pure (position row, event)
     receive current row = do
       response <- extract (json row)
@@ -89,6 +92,14 @@ proceed automaton root batch = do
         False -> Nothing
     selectedRow row chosen responses = elem (position row) (map fst chosen ++ map fst responses)
     sameRequest first second = responseTo first == responseTo second
+
+-- Try filters in order; one input line contributes at most one typed event.
+firstMatch :: [JSON -> Maybe event] -> JSON -> Maybe event
+firstMatch [] _ = Nothing
+firstMatch (extractor : rest) json =
+  case extractor json of
+    Just event -> Just event
+    Nothing -> firstMatch rest json
 
 execute :: FilePath -> String -> String -> [Effect] -> IO [DispatchResult]
 execute root owner batch effects = dispatch 0 effects

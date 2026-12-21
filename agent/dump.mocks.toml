@@ -14,3 +14,10 @@ archive_only = '''
 {"timestamp":1797724800000,"event":"heartbeat","alive":true}
 {"timestamp":1797724802000,"event":"log","message":"archive-only example"}
 '''
+
+# Alternative event names accepted by the second extractor in each automaton.
+multiple_filters = '''
+{"timestamp":1797724800000,"event":"counter.increment"}
+{"timestamp":1797724801000,"event":"pageview","path":"/help"}
+{"timestamp":1797724802000,"event":"user.created","userid":"carol"}
+'''
