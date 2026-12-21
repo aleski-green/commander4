@@ -1,0 +1,16 @@
+# JSONL fixtures. publishMock publishes both as separate completed files.
+mixed_batch = '''
+{"timestamp":1797724800000,"event":"counter"}
+{"timestamp":1797724800000,"event":"visit","path":"/home"}
+{"timestamp":1797724800000,"event":"signup","userid":"alice"}
+{"timestamp":1797724801000,"event":"signup","userid":"alice"}
+{"timestamp":1797724801000,"event":"message","message":"no extractor accepts this"}
+{"timestamp":1797724802000,"event":"counter"}
+{"timestamp":1797724802000,"event":"visit","path":"/settings"}
+{"timestamp":1797724802000,"event":"signup","userid":"bob"}
+'''
+
+archive_only = '''
+{"timestamp":1797724800000,"event":"heartbeat","alive":true}
+{"timestamp":1797724802000,"event":"log","message":"archive-only example"}
+'''

@@ -1,0 +1,29 @@
+# Local notebook and OS metadata
+**/.ipynb_checkpoints/
+.DS_Store
+
+# Machine-specific GHC package environments
+.ghc.environment.*
+
+# Compiled agent programs and GHC build artifacts
+/agent/brain/bin/
+/agent/brain/build/
+/agent/**/*.o
+/agent/**/*.hi
+/agent/**/*.dyn_o
+/agent/**/*.dyn_hi
+
+# Runtime event files and pulse bookkeeping
+/agent/inbox/*
+/agent/stream/*
+/agent/archive/*
+/agent/brain/pending/
+/agent/brain/finished/
+/agent/brain/claiming-*/
+
+# Mutable automaton state and unfinished atomic writes
+/agent/brain/automatas/*/auto-*.state.json
+/agent/**/*.tmp
+
+# Mock upstream request queue and delivery receipts
+/agent/brain/mock-services/
