@@ -6,9 +6,11 @@ import GHC.Generics (Generic)
 import Spool (UnixMillis)
 
 type Prompt = String
-type ContextRetrievalQuery = String
+data ContextRetrievalQuery = ContextRetrievalQuery String
+  deriving (Show, Eq, Generic, A.FromJSON, A.ToJSON)
 type CallCommand = String
-type BotCallDataQuery = String
+data BotCallDataQuery = BotCallDataQuery String
+  deriving (Show, Eq, Generic, A.FromJSON, A.ToJSON)
 type RequestId = String
 
 data Effect
