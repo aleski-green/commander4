@@ -20,7 +20,7 @@ type JSON = Text
 
 data Automaton event memory = Automaton
   { name :: String
-  , initial :: memory
+  , initial :: AgentState memory
   , autoExtractors :: [JSON -> Maybe event]
   , autoEffectors :: [AgentState memory -> [event] -> [Effect]]
   , autoMutator :: AgentState memory -> Outcome event -> AgentState memory
@@ -57,7 +57,7 @@ proceed automaton root batch = do
   exists <- doesFileExist statePath
   saved <- case exists of
     True -> readJSON statePath
-    False -> pure (Saved (initialState (initial automaton)) [])
+    False -> pure (Saved (initial automaton) [])
   planned <- doesFileExist planPath
   plan <- case planned of
     True -> readJSON planPath
