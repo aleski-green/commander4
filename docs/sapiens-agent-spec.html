@@ -1,0 +1,406 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sapiens Agent / Specification</title><style>
+body{margin:32px auto 80px;padding:0 16px;max-width:710px;font:15px/1.5 system-ui,sans-serif;color:#18191a;background:white}
+h1,h2,pre,small,code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}h1{font-size:19px;margin:0}small{color:#555;font-size:12px}
+h2{margin:32px 0 10px;border-top:1px solid #bbb;padding-top:12px;font-size:16px}
+pre{font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0}p{margin:8px 0}code{font-size:.94em}details{margin:9px 0}summary{cursor:pointer;font:13px monospace;overflow-wrap:anywhere}details pre{border-left:2px solid #ddd;padding-left:10px}
+.k,.kn,.kd,.kr,.kt,.k-.k{color:#61389a;font-weight:600}.nf,.nc,.nb,.nn{color:#144c8d}.s,.s1,.s2,.nt{color:#196347}.c,.c1,.cm{color:#5a6167}.mi,.mf{color:#91461c}
+@media(max-width:510px){body{margin-top:18px;padding:0 12px}pre{font-size:12px}h1{font-size:17px}}@media print{pre,details{break-inside:avoid}h2{break-after:avoid}}
+.agent-diagram{margin:18px 0 24px;overflow-x:auto}.agent-diagram svg{display:block;width:100%;min-width:620px;height:auto}@media print{.agent-diagram{break-inside:avoid}.agent-diagram svg{min-width:0}}</style></head><body><h1>Sapiens Agent / Specification</h1><p>Sapiens Agent is an agent architecture in which Cortex develops routines into automata that execute through bots and request LLM attention through Limbic when needed.</p><small>Lean 4 · simplified · uncompiled · axiom declares a signature; Python shows the logic</small><h2>01  Brain</h2><figure class="agent-diagram"><svg id="brain-diagram" xmlns="http://www.w3.org/2000/svg" width="710" height="420" viewBox="0 0 710 420" role="img" aria-labelledby="brain-title brain-desc">
+  <title id="brain-title">Sapiens Agent architecture</title>
+  <desc id="brain-desc">Stream feeds Stem, then Limbic, then Cortex. Stem runs Automata at 60 BPM. Automata dispatch bots, which return events to the stream. Automata request Limbic attention through Stem. Stem, Limbic and Cortex form the Brain, which also returns events. Meditation runs at 3 BPH.</desc>
+  <defs>
+    <marker id="brain-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1 9 5 1 9" fill="none" stroke="#737b88" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <marker id="brain-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1 9 5 1 9" fill="none" stroke="#345ba0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <style>
+    #brain-diagram text{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;fill:#202630}
+    #brain-diagram .label{font-size:17px;font-weight:550;text-anchor:middle}
+    #brain-diagram .note{font-size:12px;fill:#626c7a}
+    #brain-diagram .flow{fill:none;stroke:#737b88;stroke-width:1.5;marker-end:url(#brain-arrow)}
+    #brain-diagram .node{fill:#fff;stroke:#bcc3cd;stroke-width:1.2}
+  </style>
+  <rect width="710" height="420" fill="#fff"/>
+  <rect x="184" y="210" width="516" height="142" rx="10" fill="#f6f8fc" stroke="#d4ddeb"/>
+  <text x="201" y="231" style="font-size:11px;letter-spacing:1.2px;fill:#56709a;font-weight:600">BRAIN</text>
+  <rect class="node" x="20" y="52" width="110" height="58" rx="8"/>
+  <rect class="node" x="210" y="52" width="150" height="58" rx="8"/>
+  <text class="label" x="75" y="87">Bots</text>
+  <text class="label" x="285" y="87">Automata</text>
+  <path class="flow" d="M210 81 H137"/>
+  <path class="flow" d="M75 110 V242" stroke-dasharray="4 5"/>
+  <rect x="48" y="162" width="54" height="24" fill="#fff"/>
+  <text class="note" x="75" y="178" text-anchor="middle">events</text>
+  <path class="flow" d="M255 249 V117"/>
+  <text class="note" x="270" y="166">pulse</text>
+  <text x="270" y="185" style="font-size:13px;font-weight:550">60 BPM</text>
+  <path d="M360 81 H375 Q387 81 387 93 V209 Q387 221 375 221 H315 Q303 221 303 233 V243" fill="none" stroke="#345ba0" stroke-width="1.5" stroke-dasharray="4 5" marker-end="url(#brain-blue)"/>
+  <text x="402" y="143" style="font-size:13px;font-weight:550;fill:#345ba0">AttentionCall</text>
+  <text class="note" x="402" y="163">through Stem to Limbic</text>
+  <rect class="node" x="20" y="249" width="110" height="58" rx="8"/>
+  <rect x="210" y="249" width="110" height="58" rx="8" fill="#edf3fc" stroke="#345ba0" stroke-width="1.4"/>
+  <rect class="node" x="400" y="249" width="110" height="58" rx="8"/>
+  <rect class="node" x="580" y="249" width="110" height="58" rx="8"/>
+  <text class="label" x="75" y="284">Stream</text>
+  <text class="label" x="265" y="284" style="fill:#284d8d">Stem</text>
+  <text class="label" x="455" y="284">Limbic</text>
+  <text class="label" x="635" y="284">Cortex</text>
+  <path class="flow" d="M130 278 H203"/>
+  <path class="flow" d="M320 278 H393"/>
+  <path class="flow" d="M510 278 H573"/>
+  <text class="note" x="442" y="333" text-anchor="middle">meditation · 3 BPH</text>
+  <path class="flow" d="M442 352 V382 Q442 394 430 394 H87 Q75 394 75 382 V314" stroke-dasharray="4 5"/>
+  <rect x="231" y="382" width="64" height="24" fill="#fff"/>
+  <text class="note" x="263" y="399" text-anchor="middle">events</text>
+</svg>
+</figure><p>Stem runs Automata once per second. Only Automata request Limbic. Only Limbic spawns Cortex. Meditation requests attention every 20 minutes.</p><h2>02  Automata</h2><p><small>Source: <a href="https://github.com/aleski-green/commander4/tree/6d821414ebebafeda53118e252c4f1cd09e58f10/agent/brain">poc-automata · 6d82141</a>. Simplified Lean 4 notation.</small></p><pre><span class="kn">abbrev</span><span class="w"> </span><span class="n">Prompt</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="n">String</span>
+<span class="kn">abbrev</span><span class="w"> </span><span class="n">CallCommand</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="n">String</span>
+<span class="kn">abbrev</span><span class="w"> </span><span class="n">RequestId</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="n">String</span>
+
+<span class="kn">structure</span><span class="w"> </span><span class="n">ContextRetrievalQuery</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">text</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">String</span>
+
+<span class="kn">structure</span><span class="w"> </span><span class="n">BotCallDataQuery</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">text</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">String</span>
+
+<span class="kn">inductive</span><span class="w"> </span><span class="n">Effect</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">attentionCall</span><span class="w"> </span><span class="o">(</span><span class="n">prompt</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Prompt</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">query</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Option</span><span class="w"> </span><span class="n">ContextRetrievalQuery</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">botCall</span><span class="w"> </span><span class="o">(</span><span class="n">command</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">CallCommand</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">query</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Option</span><span class="w"> </span><span class="n">BotCallDataQuery</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="bp">«</span><span class="n">await</span><span class="bp">»</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">idle</span></pre><p>AttentionCall requests Limbic. BotCall dispatches a command with optional data retrieval. Bots can emit events and perform other work. Await and Idle dispatch no request.</p><pre><span class="kn">structure</span><span class="w"> </span><span class="n">Pending</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">requestId</span><span class="w">     </span><span class="o">:</span><span class="w"> </span><span class="n">RequestId</span>
+<span class="w">  </span><span class="n">expectedEvent</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">String</span>
+
+<span class="kn">inductive</span><span class="w"> </span><span class="n">DispatchResult</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">accepted</span><span class="w"> </span><span class="o">(</span><span class="n">request</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Pending</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">failed</span><span class="w"> </span><span class="o">(</span><span class="n">effect</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Effect</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">reason</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">String</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">waiting</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">idling</span>
+
+<span class="kn">structure</span><span class="w"> </span><span class="n">Response</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">timestamp</span><span class="w">  </span><span class="o">:</span><span class="w"> </span><span class="n">Int</span>
+<span class="w">  </span><span class="n">event</span><span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">String</span>
+<span class="w">  </span><span class="n">recipient</span><span class="w">  </span><span class="o">:</span><span class="w"> </span><span class="n">String</span>
+<span class="w">  </span><span class="n">responseTo</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">RequestId</span>
+<span class="w">  </span><span class="n">result</span><span class="w">     </span><span class="o">:</span><span class="w"> </span><span class="n">Json</span>
+
+<span class="kn">inductive</span><span class="w"> </span><span class="n">ActivityStatus</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">idle</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="bp">«</span><span class="n">await</span><span class="bp">»</span>
+
+<span class="kn">structure</span><span class="w"> </span><span class="n">Activity</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">status</span><span class="w">      </span><span class="o">:</span><span class="w"> </span><span class="n">ActivityStatus</span>
+<span class="w">  </span><span class="n">idlePulses</span><span class="w">  </span><span class="o">:</span><span class="w"> </span><span class="n">Int</span>
+<span class="w">  </span><span class="n">awaitPulses</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Int</span>
+<span class="w">  </span><span class="n">pending</span><span class="w">     </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">Pending</span>
+<span class="w">  </span><span class="n">lastErrors</span><span class="w">  </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">String</span>
+
+<span class="kn">structure</span><span class="w"> </span><span class="n">AgentState</span><span class="w"> </span><span class="o">(</span><span class="n">μ</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="kt">Type</span><span class="o">)</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">memory</span><span class="w">   </span><span class="o">:</span><span class="w"> </span><span class="n">μ</span>
+<span class="w">  </span><span class="n">activity</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Activity</span>
+
+<span class="kn">structure</span><span class="w"> </span><span class="n">Outcome</span><span class="w"> </span><span class="o">(</span><span class="n">ε</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="kt">Type</span><span class="o">)</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">events</span><span class="w">     </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">ε</span>
+<span class="w">  </span><span class="n">dispatched</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">DispatchResult</span>
+<span class="w">  </span><span class="n">completed</span><span class="w">  </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">Response</span>
+
+<span class="kn">structure</span><span class="w"> </span><span class="n">Automaton</span><span class="w"> </span><span class="o">(</span><span class="n">ε</span><span class="w"> </span><span class="n">μ</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="kt">Type</span><span class="o">)</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">name</span><span class="w">           </span><span class="o">:</span><span class="w"> </span><span class="n">String</span>
+<span class="w">  </span><span class="n">initial</span><span class="w">        </span><span class="o">:</span><span class="w"> </span><span class="n">AgentState</span><span class="w"> </span><span class="n">μ</span>
+<span class="w">  </span><span class="n">autoExtractors</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="o">(</span><span class="n">String</span><span class="w"> </span><span class="bp">→</span><span class="w"> </span><span class="n">Option</span><span class="w"> </span><span class="n">ε</span><span class="o">)</span>
+<span class="w">  </span><span class="n">autoEffectors</span><span class="w">  </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="o">(</span><span class="n">AgentState</span><span class="w"> </span><span class="n">μ</span><span class="w"> </span><span class="bp">→</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">ε</span><span class="w"> </span><span class="bp">→</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">Effect</span><span class="o">)</span>
+<span class="w">  </span><span class="n">autoMutator</span><span class="w">    </span><span class="o">:</span><span class="w"> </span><span class="n">AgentState</span><span class="w"> </span><span class="n">μ</span><span class="w"> </span><span class="bp">→</span><span class="w"> </span><span class="n">Outcome</span><span class="w"> </span><span class="n">ε</span><span class="w"> </span><span class="bp">→</span><span class="w"> </span><span class="n">AgentState</span><span class="w"> </span><span class="n">μ</span></pre><pre><span class="kn">structure</span><span class="w"> </span><span class="n">Selection</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">source</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">FilePath</span>
+<span class="w">  </span><span class="n">line</span><span class="w">   </span><span class="o">:</span><span class="w"> </span><span class="n">Nat</span>
+
+<span class="kn">structure</span><span class="w"> </span><span class="n">Row</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">position</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Selection</span>
+<span class="w">  </span><span class="n">json</span><span class="w">     </span><span class="o">:</span><span class="w"> </span><span class="n">String</span>
+
+<span class="kn">axiom</span><span class="w"> </span><span class="n">firstMatch</span><span class="w"> </span><span class="o">{</span><span class="n">ε</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="kt">Type</span><span class="o">}</span>
+<span class="w">    </span><span class="o">(</span><span class="n">extractors</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="o">(</span><span class="n">String</span><span class="w"> </span><span class="bp">→</span><span class="w"> </span><span class="n">Option</span><span class="w"> </span><span class="n">ε</span><span class="o">))</span><span class="w"> </span><span class="o">(</span><span class="n">json</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">String</span><span class="o">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Option</span><span class="w"> </span><span class="n">ε</span>
+<span class="kn">axiom</span><span class="w"> </span><span class="n">resolve</span><span class="w"> </span><span class="o">{</span><span class="n">μ</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="kt">Type</span><span class="o">}</span>
+<span class="w">    </span><span class="o">(</span><span class="n">state</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">AgentState</span><span class="w"> </span><span class="n">μ</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">replies</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">Response</span><span class="o">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">AgentState</span><span class="w"> </span><span class="n">μ</span>
+<span class="kn">axiom</span><span class="w"> </span><span class="n">dispatch</span><span class="w"> </span><span class="o">(</span><span class="n">owner</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">String</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">batch</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">String</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">effects</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">Effect</span><span class="o">)</span>
+<span class="w">    </span><span class="o">:</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="o">(</span><span class="n">List</span><span class="w"> </span><span class="n">DispatchResult</span><span class="o">)</span></pre><p>ε is the extracted event type. μ is local memory. Extractors read raw JSON in order; the first match selects one typed event per row. Effectors contain their own conditions.</p><pre><span class="kn">axiom</span><span class="w"> </span><span class="n">run_automaton</span><span class="w"> </span><span class="o">{</span><span class="n">ε</span><span class="w"> </span><span class="n">μ</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="kt">Type</span><span class="o">}</span>
+<span class="w">    </span><span class="o">(</span><span class="n">a</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Automaton</span><span class="w"> </span><span class="n">ε</span><span class="w"> </span><span class="n">μ</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">rows</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">Row</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">batch</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">String</span><span class="o">)</span>
+<span class="w">    </span><span class="o">:</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="o">(</span><span class="n">List</span><span class="w"> </span><span class="n">Selection</span><span class="o">)</span></pre><pre><span class="k">def</span><span class="w"> </span><span class="nf">run_automaton</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">rows</span><span class="p">,</span> <span class="n">batch</span><span class="p">):</span>
+    <span class="n">saved</span> <span class="o">=</span> <span class="n">load_state</span><span class="p">(</span><span class="n">a</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="n">a</span><span class="o">.</span><span class="n">initial</span><span class="p">)</span>
+    <span class="n">chosen</span> <span class="o">=</span> <span class="n">first_matches</span><span class="p">(</span><span class="n">rows</span><span class="p">,</span> <span class="n">a</span><span class="o">.</span><span class="n">autoExtractors</span><span class="p">)</span>
+    <span class="n">replies</span> <span class="o">=</span> <span class="n">match_replies</span><span class="p">(</span><span class="n">rows</span><span class="p">,</span> <span class="n">a</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="n">saved</span><span class="o">.</span><span class="n">activity</span><span class="o">.</span><span class="n">pending</span><span class="p">)</span>
+    <span class="n">selected</span> <span class="o">=</span> <span class="n">positions</span><span class="p">(</span><span class="n">chosen</span><span class="p">)</span> <span class="o">|</span> <span class="n">positions</span><span class="p">(</span><span class="n">replies</span><span class="p">)</span>
+    <span class="n">completed</span> <span class="o">=</span> <span class="n">unique_by_request</span><span class="p">(</span><span class="n">replies</span><span class="p">)</span>
+
+    <span class="n">current</span> <span class="o">=</span> <span class="n">resolve</span><span class="p">(</span><span class="n">saved</span><span class="p">,</span> <span class="n">completed</span><span class="p">)</span>
+    <span class="n">events</span> <span class="o">=</span> <span class="n">values</span><span class="p">(</span><span class="n">chosen</span><span class="p">)</span>
+    <span class="n">effects</span> <span class="o">=</span> <span class="n">concat</span><span class="p">(</span><span class="n">f</span><span class="p">(</span><span class="n">current</span><span class="p">,</span> <span class="n">events</span><span class="p">)</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">a</span><span class="o">.</span><span class="n">autoEffectors</span><span class="p">)</span>
+    <span class="n">results</span> <span class="o">=</span> <span class="n">dispatch</span><span class="p">(</span><span class="n">a</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="n">batch</span><span class="p">,</span> <span class="n">effects</span><span class="p">)</span>
+
+    <span class="n">outcome</span> <span class="o">=</span> <span class="n">Outcome</span><span class="p">(</span><span class="n">events</span><span class="p">,</span> <span class="n">results</span><span class="p">,</span> <span class="n">completed</span><span class="p">)</span>
+    <span class="n">next_state</span> <span class="o">=</span> <span class="n">a</span><span class="o">.</span><span class="n">autoMutator</span><span class="p">(</span><span class="n">saved</span><span class="p">,</span> <span class="n">outcome</span><span class="p">)</span>
+    <span class="n">save_state</span><span class="p">(</span><span class="n">a</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="n">next_state</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">selected</span></pre><p>Replies match recipient, request ID and expected event. Resolve removes completed requests before effectors run. The mutator receives the saved state and the full outcome; transition updates activity while the mutator updates memory.</p><pre><span class="kn">axiom</span><span class="w"> </span><span class="n">transition</span><span class="w"> </span><span class="o">{</span><span class="n">ε</span><span class="w"> </span><span class="n">μ</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="kt">Type</span><span class="o">}</span>
+<span class="w">    </span><span class="o">(</span><span class="n">state</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">AgentState</span><span class="w"> </span><span class="n">μ</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">outcome</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Outcome</span><span class="w"> </span><span class="n">ε</span><span class="o">)</span>
+<span class="w">    </span><span class="o">:</span><span class="w"> </span><span class="n">AgentState</span><span class="w"> </span><span class="n">μ</span></pre><pre><span class="k">def</span><span class="w"> </span><span class="nf">transition</span><span class="p">(</span><span class="n">state</span><span class="p">,</span> <span class="n">outcome</span><span class="p">):</span>
+    <span class="n">old</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">activity</span>
+    <span class="n">remaining</span> <span class="o">=</span> <span class="n">resolve</span><span class="p">(</span><span class="n">state</span><span class="p">,</span> <span class="n">outcome</span><span class="o">.</span><span class="n">completed</span><span class="p">)</span><span class="o">.</span><span class="n">activity</span><span class="o">.</span><span class="n">pending</span>
+    <span class="n">accepted</span> <span class="o">=</span> <span class="n">accepted_requests</span><span class="p">(</span><span class="n">outcome</span><span class="o">.</span><span class="n">dispatched</span><span class="p">)</span>
+    <span class="n">pending</span> <span class="o">=</span> <span class="n">remaining</span> <span class="o">+</span> <span class="n">accepted</span>
+    <span class="n">errors</span> <span class="o">=</span> <span class="n">failure_reasons</span><span class="p">(</span><span class="n">outcome</span><span class="o">.</span><span class="n">dispatched</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">pending</span><span class="p">:</span>
+        <span class="n">activity</span> <span class="o">=</span> <span class="n">Activity</span><span class="p">(</span><span class="n">Idle</span><span class="p">,</span> <span class="n">old</span><span class="o">.</span><span class="n">idlePulses</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="p">[],</span> <span class="n">errors</span><span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">pulses</span> <span class="o">=</span> <span class="n">old</span><span class="o">.</span><span class="n">awaitPulses</span> <span class="o">+</span> <span class="mi">1</span> <span class="k">if</span> <span class="ow">not</span> <span class="n">accepted</span> <span class="ow">and</span> <span class="n">old</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="n">Await</span> <span class="k">else</span> <span class="mi">0</span>
+        <span class="n">activity</span> <span class="o">=</span> <span class="n">Activity</span><span class="p">(</span><span class="n">Await</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">pulses</span><span class="p">,</span> <span class="n">pending</span><span class="p">,</span> <span class="n">errors</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">AgentState</span><span class="p">(</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="p">,</span> <span class="n">activity</span><span class="p">)</span></pre><pre><span class="kn">axiom</span><span class="w"> </span><span class="n">pulse</span><span class="w"> </span><span class="o">(</span><span class="n">brain</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Brain</span><span class="o">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="n">Unit</span></pre><pre><span class="k">def</span><span class="w"> </span><span class="nf">pulse</span><span class="p">(</span><span class="n">brain</span><span class="p">):</span>
+    <span class="k">with</span> <span class="n">brain</span><span class="o">.</span><span class="n">pulse_gate</span><span class="p">:</span>
+        <span class="n">names</span> <span class="o">=</span> <span class="n">active_automata</span><span class="p">()</span>
+        <span class="n">advance_mock_services</span><span class="p">(</span><span class="n">names</span><span class="p">)</span>
+        <span class="n">files</span> <span class="o">=</span> <span class="n">snapshot_completed_inbox_files</span><span class="p">()</span>
+        <span class="n">rows</span> <span class="o">=</span> <span class="n">read_rows</span><span class="p">(</span><span class="n">files</span><span class="p">)</span>
+        <span class="n">batch</span> <span class="o">=</span> <span class="n">fresh_batch_id</span><span class="p">()</span>
+        <span class="n">selections</span> <span class="o">=</span> <span class="n">run_compiled_automata</span><span class="p">(</span><span class="n">names</span><span class="p">,</span> <span class="n">rows</span><span class="p">,</span> <span class="n">batch</span><span class="p">)</span>
+        <span class="n">route</span><span class="p">(</span><span class="n">rows</span><span class="p">,</span> <span class="n">union</span><span class="p">(</span><span class="n">selections</span><span class="p">),</span> <span class="n">selected</span><span class="o">=</span><span class="s2">&quot;stream&quot;</span><span class="p">,</span> <span class="n">rest</span><span class="o">=</span><span class="s2">&quot;archive&quot;</span><span class="p">)</span>
+        <span class="n">remove_inbox_files</span><span class="p">(</span><span class="n">files</span><span class="p">)</span></pre><p>Stem gives every active compiled automaton the same inbox snapshot. Selection identifies a source file and line. New arrivals wait for the next pulse. Calls return Accepted or Failed immediately; completion arrives later as a response event. Request IDs combine automaton name, batch and effect index.</p><h2>03  Bots</h2><pre><span class="kn">structure</span><span class="w"> </span><span class="n">BotService</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">call</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">FilePath</span><span class="w"> </span><span class="bp">→</span><span class="w"> </span><span class="n">String</span><span class="w"> </span><span class="bp">→</span><span class="w"> </span><span class="n">RequestId</span><span class="w"> </span><span class="bp">→</span><span class="w"> </span><span class="n">CallCommand</span><span class="w"> </span><span class="bp">→</span>
+<span class="w">         </span><span class="n">Option</span><span class="w"> </span><span class="n">BotCallDataQuery</span><span class="w"> </span><span class="bp">→</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="n">Pending</span></pre><p>The runner supplies the agent root, automaton name and request ID. BotCall supplies the command and optional query. The service returns Pending with the expected completion event. Bots execute commands, emit events and return correlated responses through the inbox.</p><p><small>In poc-automata, BotService and AttentionTrigger enqueue mock requests with bot.completed and attention.completed responses.</small></p><h2>04  Limbic</h2><pre><span class="kn">structure</span><span class="w"> </span><span class="n">Context</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">manifest</span><span class="w">     </span><span class="o">:</span><span class="w"> </span><span class="n">Manifest</span>
+<span class="w">  </span><span class="n">narrative</span><span class="w">    </span><span class="o">:</span><span class="w"> </span><span class="n">Narrative</span>
+<span class="w">  </span><span class="n">anticipation</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Anticipation</span>
+<span class="w">  </span><span class="n">automata</span><span class="w">     </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">AutomatonId</span>
+<span class="w">  </span><span class="n">bots</span><span class="w">         </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">BotId</span>
+<span class="w">  </span><span class="n">routines</span><span class="w">     </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">RoutineId</span>
+<span class="w">  </span><span class="n">stream</span><span class="w">       </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">Event</span>
+
+<span class="kn">inductive</span><span class="w"> </span><span class="n">Decision</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">ignore</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">respond</span><span class="w"> </span><span class="o">(</span><span class="n">answer</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Answer</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">defer</span><span class="w"> </span><span class="o">(</span><span class="n">untilReady</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Condition</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">spawn</span><span class="w"> </span><span class="o">(</span><span class="n">trigger</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">CortexEvent</span><span class="o">)</span></pre><pre><span class="kn">structure</span><span class="w"> </span><span class="n">AttentionRequest</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">owner</span><span class="w">     </span><span class="o">:</span><span class="w"> </span><span class="n">String</span>
+<span class="w">  </span><span class="n">requestId</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">RequestId</span>
+<span class="w">  </span><span class="n">prompt</span><span class="w">    </span><span class="o">:</span><span class="w"> </span><span class="n">Prompt</span>
+<span class="w">  </span><span class="n">query</span><span class="w">     </span><span class="o">:</span><span class="w"> </span><span class="n">Option</span><span class="w"> </span><span class="n">ContextRetrievalQuery</span>
+
+<span class="kn">axiom</span><span class="w"> </span><span class="n">load_context</span><span class="w"> </span><span class="o">(</span><span class="n">query</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Option</span><span class="w"> </span><span class="n">ContextRetrievalQuery</span><span class="o">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="n">Context</span>
+<span class="kn">axiom</span><span class="w"> </span><span class="n">llm</span><span class="w"> </span><span class="o">(</span><span class="n">systemPrompt</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Prompt</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">context</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Context</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">prompt</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Prompt</span><span class="o">)</span>
+<span class="w">    </span><span class="o">:</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="n">Decision</span>
+<span class="kn">axiom</span><span class="w"> </span><span class="n">limbic</span><span class="w"> </span><span class="o">(</span><span class="n">call</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">AttentionRequest</span><span class="o">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="n">Unit</span></pre><pre><span class="k">def</span><span class="w"> </span><span class="nf">limbic</span><span class="p">(</span><span class="n">call</span><span class="p">):</span>
+    <span class="n">context</span> <span class="o">=</span> <span class="n">load_context</span><span class="p">(</span><span class="n">call</span><span class="o">.</span><span class="n">query</span><span class="p">)</span>
+    <span class="n">decision</span> <span class="o">=</span> <span class="n">llm</span><span class="p">(</span><span class="n">prompts</span><span class="o">.</span><span class="n">limbic</span><span class="p">,</span> <span class="n">context</span><span class="p">,</span> <span class="n">call</span><span class="o">.</span><span class="n">prompt</span><span class="p">)</span>
+    <span class="k">match</span> <span class="n">decision</span><span class="p">:</span>
+        <span class="k">case</span> <span class="n">Ignore</span><span class="p">():</span>       <span class="n">complete</span><span class="p">(</span><span class="n">call</span><span class="p">)</span>
+        <span class="k">case</span> <span class="n">Respond</span><span class="p">(</span><span class="n">value</span><span class="p">):</span> <span class="n">reply</span><span class="p">(</span><span class="n">call</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span>
+        <span class="k">case</span> <span class="n">Defer</span><span class="p">(</span><span class="n">until</span><span class="p">):</span>   <span class="n">resume_when</span><span class="p">(</span><span class="n">call</span><span class="p">,</span> <span class="n">until</span><span class="p">)</span>
+        <span class="k">case</span> <span class="n">Spawn</span><span class="p">(</span><span class="n">event</span><span class="p">):</span>   <span class="n">cortex</span><span class="p">(</span><span class="n">event</span><span class="p">)</span></pre><h2>05  Cortex</h2><figure class="agent-diagram"><svg id="cycle-diagram" xmlns="http://www.w3.org/2000/svg" width="710" height="410" viewBox="0 0 710 410" role="img" aria-labelledby="cycle-title cycle-desc">
+  <title id="cycle-title">Cortex cycle and execution stages</title>
+  <desc id="cycle-desc">Start from a proposal or intent. Proposal leads to intent, alignment, then execution. Execution can produce a new proposal. Execution develops through exploration with a routine, experimentation in a lab, and exploitation through automata.</desc>
+  <defs>
+    <marker id="cycle-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1 9 5 1 9" fill="none" stroke="#737b88" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <marker id="cycle-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1 9 5 1 9" fill="none" stroke="#345ba0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <style>
+    #cycle-diagram text{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;fill:#202630}
+    #cycle-diagram .label{font-size:17px;font-weight:550;text-anchor:middle}
+    #cycle-diagram .note{font-size:12px;fill:#626c7a;text-anchor:middle}
+    #cycle-diagram .flow{fill:none;stroke:#737b88;stroke-width:1.5;marker-end:url(#cycle-arrow)}
+    #cycle-diagram .node{fill:#fff;stroke:#bcc3cd;stroke-width:1.2}
+  </style>
+  <rect width="710" height="410" fill="#fff"/>
+  <path class="flow" d="M610 96 V49 Q610 37 598 37 H97 Q85 37 85 49 V96" stroke-dasharray="4 5"/>
+  <rect x="290" y="24" width="120" height="25" fill="#fff"/>
+  <text class="note" x="350" y="41">new proposal</text>
+  <rect class="node" x="20" y="96" width="130" height="62" rx="8"/>
+  <rect class="node" x="190" y="96" width="130" height="62" rx="8"/>
+  <rect class="node" x="360" y="96" width="130" height="62" rx="8"/>
+  <rect x="530" y="96" width="160" height="62" rx="8" fill="#edf3fc" stroke="#345ba0" stroke-width="1.4"/>
+  <text class="label" x="85" y="133">Proposal</text>
+  <text class="label" x="255" y="133">Intent</text>
+  <text class="label" x="425" y="133">Alignment</text>
+  <text class="label" x="610" y="133" style="fill:#284d8d">Execution</text>
+  <path class="flow" d="M150 127 H183"/>
+  <path class="flow" d="M320 127 H353"/>
+  <path class="flow" d="M490 127 H523"/>
+  <text class="note" x="170" y="186">Start from Proposal or Intent</text>
+  <path d="M610 158 V198 Q610 210 598 210 H367 Q355 210 355 222 V247" fill="none" stroke="#345ba0" stroke-width="1.5" marker-end="url(#cycle-blue)"/>
+  <rect x="20" y="254" width="670" height="135" rx="8" fill="#f6f8fc" stroke="#d4ddeb"/>
+  <text x="38" y="279" style="font-size:11px;letter-spacing:1.2px;fill:#56709a;font-weight:600">EXECUTION STAGES</text>
+  <text class="label" x="130" y="319">Exploration</text>
+  <text class="label" x="355" y="319">Experimentation</text>
+  <text class="label" x="580" y="319">Exploitation</text>
+  <text x="130" y="353" text-anchor="middle" style="font-size:15px;fill:#566170">Routine</text>
+  <text x="355" y="353" text-anchor="middle" style="font-size:15px;fill:#566170">Lab</text>
+  <text x="580" y="353" text-anchor="middle" style="font-size:15px;fill:#566170">Automata</text>
+  <path class="flow" d="M207 314 H247"/>
+  <path class="flow" d="M462 314 H496"/>
+</svg>
+</figure><pre><span class="kn">inductive</span><span class="w"> </span><span class="n">Alignment</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">aligned</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">needsHuman</span><span class="w"> </span><span class="o">(</span><span class="n">question</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">String</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">rejected</span><span class="w"> </span><span class="o">(</span><span class="n">reason</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">String</span><span class="o">)</span>
+
+<span class="kn">inductive</span><span class="w"> </span><span class="n">Phase</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">proposal</span><span class="w"> </span><span class="o">(</span><span class="n">p</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Proposal</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">intent</span><span class="w"> </span><span class="o">(</span><span class="n">i</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Intent</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">alignment</span><span class="w"> </span><span class="o">(</span><span class="n">i</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Intent</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">a</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Alignment</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">execution</span><span class="w"> </span><span class="o">(</span><span class="n">i</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Intent</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">r</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">RoutineId</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">done</span><span class="w"> </span><span class="o">(</span><span class="n">result</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Result</span><span class="o">)</span></pre><pre><span class="kn">axiom</span><span class="w"> </span><span class="n">cortex</span><span class="w"> </span><span class="o">(</span><span class="n">event</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">CortexEvent</span><span class="o">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="n">Unit</span></pre><p>Start from a proposal or an intent. Align the intent with the manifest. Wait for human input if required. Reject or execute. Execution returns a result or a new proposal.</p><h2>06  Routine</h2><pre><span class="kn">inductive</span><span class="w"> </span><span class="n">Stage</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">exploration</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">experimentation</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">exploitation</span>
+
+<span class="kn">inductive</span><span class="w"> </span><span class="n">Execution</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Stage</span><span class="w"> </span><span class="bp">→</span><span class="w"> </span><span class="kt">Type</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">explore</span><span class="w"> </span><span class="o">(</span><span class="n">attempts</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">Attempt</span><span class="o">)</span><span class="w"> </span><span class="o">:</span>
+<span class="w">      </span><span class="n">Execution</span><span class="w"> </span><span class="bp">.</span><span class="n">exploration</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">experiment</span><span class="w"> </span><span class="o">(</span><span class="n">lab</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Lab</span><span class="o">)</span><span class="w"> </span><span class="o">:</span>
+<span class="w">      </span><span class="n">Execution</span><span class="w"> </span><span class="bp">.</span><span class="n">experimentation</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">exploit</span><span class="w"> </span><span class="o">(</span><span class="n">automaton</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">AutomatonId</span><span class="o">)</span><span class="w"> </span><span class="o">:</span>
+<span class="w">      </span><span class="n">Execution</span><span class="w"> </span><span class="bp">.</span><span class="n">exploitation</span>
+
+<span class="kn">structure</span><span class="w"> </span><span class="n">Routine</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">intent</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Intent</span>
+<span class="w">  </span><span class="n">stage</span><span class="w">  </span><span class="o">:</span><span class="w"> </span><span class="n">Stage</span>
+<span class="w">  </span><span class="n">run</span><span class="w">    </span><span class="o">:</span><span class="w"> </span><span class="n">Execution</span><span class="w"> </span><span class="n">stage</span></pre><pre><span class="kn">axiom</span><span class="w"> </span><span class="n">step</span><span class="w"> </span><span class="o">(</span><span class="n">routine</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Routine</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">event</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Event</span><span class="o">)</span>
+<span class="w">    </span><span class="o">:</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="o">((</span><span class="n">stage</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Stage</span><span class="o">)</span><span class="w"> </span><span class="bp">×</span><span class="w"> </span><span class="n">Execution</span><span class="w"> </span><span class="n">stage</span><span class="o">)</span></pre><pre><span class="k">def</span><span class="w"> </span><span class="nf">step</span><span class="p">(</span><span class="n">routine</span><span class="p">,</span> <span class="n">event</span><span class="p">):</span>
+    <span class="k">match</span> <span class="n">routine</span><span class="o">.</span><span class="n">run</span><span class="p">:</span>
+        <span class="k">case</span> <span class="n">Explore</span><span class="p">(</span><span class="n">attempts</span><span class="p">):</span>
+            <span class="n">result</span> <span class="o">=</span> <span class="n">cortex</span><span class="o">.</span><span class="n">perform</span><span class="p">(</span><span class="n">routine</span><span class="o">.</span><span class="n">intent</span><span class="p">,</span> <span class="n">event</span><span class="p">)</span>
+            <span class="n">attempts</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">result</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">repeatable</span><span class="p">(</span><span class="n">attempts</span><span class="p">):</span>
+                <span class="k">return</span> <span class="p">(</span><span class="n">Stage</span><span class="o">.</span><span class="n">experimentation</span><span class="p">,</span> <span class="n">Experiment</span><span class="p">(</span><span class="n">cortex</span><span class="o">.</span><span class="n">build_lab</span><span class="p">(</span><span class="n">attempts</span><span class="p">)))</span>
+            <span class="k">return</span> <span class="p">(</span><span class="n">Stage</span><span class="o">.</span><span class="n">exploration</span><span class="p">,</span> <span class="n">Explore</span><span class="p">(</span><span class="n">attempts</span><span class="p">))</span>
+
+        <span class="k">case</span> <span class="n">Experiment</span><span class="p">(</span><span class="n">lab</span><span class="p">):</span>
+            <span class="n">candidate</span> <span class="o">=</span> <span class="n">cortex</span><span class="o">.</span><span class="n">build_automaton</span><span class="p">(</span><span class="n">lab</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">lab</span><span class="o">.</span><span class="n">test</span><span class="p">(</span><span class="n">candidate</span><span class="p">):</span>
+                <span class="k">return</span> <span class="p">(</span><span class="n">Stage</span><span class="o">.</span><span class="n">exploitation</span><span class="p">,</span> <span class="n">Exploit</span><span class="p">(</span><span class="n">register</span><span class="p">(</span><span class="n">candidate</span><span class="p">)))</span>
+            <span class="k">return</span> <span class="p">(</span><span class="n">Stage</span><span class="o">.</span><span class="n">experimentation</span><span class="p">,</span> <span class="n">Experiment</span><span class="p">(</span><span class="n">lab</span><span class="p">))</span>
+
+        <span class="k">case</span> <span class="n">Exploit</span><span class="p">(</span><span class="n">automaton</span><span class="p">):</span>
+            <span class="n">route_to_automaton</span><span class="p">(</span><span class="n">event</span><span class="p">,</span> <span class="n">automaton</span><span class="p">)</span>
+            <span class="k">return</span> <span class="p">(</span><span class="n">Stage</span><span class="o">.</span><span class="n">exploitation</span><span class="p">,</span> <span class="n">Exploit</span><span class="p">(</span><span class="n">automaton</span><span class="p">))</span></pre><pre><span class="kn">abbrev</span><span class="w"> </span><span class="n">PackedAutomaton</span><span class="w"> </span><span class="o">:=</span>
+<span class="w">  </span><span class="o">(</span><span class="n">ε</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="kt">Type</span><span class="o">)</span><span class="w"> </span><span class="bp">×</span><span class="w"> </span><span class="o">(</span><span class="n">μ</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="kt">Type</span><span class="o">)</span><span class="w"> </span><span class="bp">×</span><span class="w"> </span><span class="n">Automaton</span><span class="w"> </span><span class="n">ε</span><span class="w"> </span><span class="n">μ</span>
+
+<span class="kn">axiom</span><span class="w"> </span><span class="n">Cortex</span><span class="bp">.</span><span class="n">perform</span><span class="w"> </span><span class="o">(</span><span class="n">intent</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Intent</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">event</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Event</span><span class="o">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="n">Attempt</span>
+<span class="kn">axiom</span><span class="w"> </span><span class="n">repeatable</span><span class="w"> </span><span class="o">(</span><span class="n">attempts</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">Attempt</span><span class="o">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Bool</span>
+<span class="kn">axiom</span><span class="w"> </span><span class="n">Cortex</span><span class="bp">.</span><span class="n">build_lab</span><span class="w"> </span><span class="o">(</span><span class="n">attempts</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">Attempt</span><span class="o">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="n">Lab</span>
+<span class="kn">axiom</span><span class="w"> </span><span class="n">Cortex</span><span class="bp">.</span><span class="n">build_automaton</span><span class="w"> </span><span class="o">(</span><span class="n">lab</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Lab</span><span class="o">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="o">(</span><span class="n">PackedAutomaton</span><span class="o">)</span>
+<span class="kn">axiom</span><span class="w"> </span><span class="n">Lab</span><span class="bp">.</span><span class="n">test</span><span class="w"> </span><span class="o">(</span><span class="n">lab</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Lab</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">candidate</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">PackedAutomaton</span><span class="o">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="n">Bool</span>
+<span class="kn">axiom</span><span class="w"> </span><span class="n">register</span><span class="w"> </span><span class="o">(</span><span class="n">candidate</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">PackedAutomaton</span><span class="o">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="n">AutomatonId</span>
+<span class="kn">axiom</span><span class="w"> </span><span class="n">route_to_automaton</span><span class="w"> </span><span class="o">(</span><span class="n">event</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Event</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">automaton</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">AutomatonId</span><span class="o">)</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">IO</span><span class="w"> </span><span class="n">Unit</span></pre><p>Cortex performs the first attempts and builds the sandbox. The lab replays recorded cases. Each step returns a dependent pair: the next stage and an Execution of that stage. PackedAutomaton packages the event and memory types with their automaton. Once registered, the automaton handles subsequent events directly. Only its AttentionCall branches require Limbic.</p><h2>07  Memory</h2><pre><span class="kn">structure</span><span class="w"> </span><span class="n">Narrative</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="n">knowledge</span><span class="w">  </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">Fact</span>
+<span class="w">  </span><span class="n">experience</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">Observation</span>
+<span class="w">  </span><span class="n">strategy</span><span class="w">   </span><span class="o">:</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">Rule</span>
+
+<span class="kn">inductive</span><span class="w"> </span><span class="n">ClaimState</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">pending</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">confirmed</span><span class="w"> </span><span class="o">(</span><span class="n">evidence</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Evidence</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">disproved</span><span class="w"> </span><span class="o">(</span><span class="n">evidence</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Evidence</span><span class="o">)</span>
+
+<span class="kn">inductive</span><span class="w"> </span><span class="n">AnticipationItem</span><span class="w"> </span><span class="kn">where</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">expectation</span><span class="w"> </span><span class="o">(</span><span class="n">claim</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Claim</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">state</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">ClaimState</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">hypothesis</span><span class="w"> </span><span class="o">(</span><span class="n">claim</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Claim</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">state</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">ClaimState</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">prediction</span><span class="w"> </span><span class="o">(</span><span class="n">claim</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Claim</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">due</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Time</span><span class="o">)</span>
+<span class="w">      </span><span class="o">(</span><span class="n">state</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">ClaimState</span><span class="o">)</span>
+<span class="w">  </span><span class="bp">|</span><span class="w"> </span><span class="n">question</span><span class="w"> </span><span class="o">(</span><span class="n">text</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">String</span><span class="o">)</span><span class="w"> </span><span class="o">(</span><span class="n">answer</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">Option</span><span class="w"> </span><span class="n">Answer</span><span class="o">)</span>
+
+<span class="kn">abbrev</span><span class="w"> </span><span class="n">Anticipation</span><span class="w"> </span><span class="o">:=</span><span class="w"> </span><span class="n">List</span><span class="w"> </span><span class="n">AnticipationItem</span></pre><p>Meditation compares anticipation with stream events. Cortex records observations in Narrative and updates claims and questions in Anticipation.</p><h2>08  Files</h2><pre>agent/
+  manifest.yaml
+  brain/
+    brain.hs
+    stem.hs
+    limbic.hs
+    cortex.hs
+    memory/
+      narrative.wiki.html
+      anticipation.wiki.html
+    prompts/
+      limbic.toml
+      cortex.toml
+      meditation.toml
+      exploration.toml
+      experimentation.toml
+      exploitation.toml
+    shared/
+      Automaton.hs
+      Effects.hs
+      Spool.hs
+    services/
+      AttentionTrigger.hs
+      BotService.hs
+      LLMService.hs
+    automatas/
+      automatas.json
+      attention/
+      meditation/
+      daily-report/
+        daily-report.auto.hs
+        daily-report.state.hs
+        daily-report.state.json
+        extractors/metrics.ext.hs
+        effectors/report.bot.hs
+        effectors/anomaly.call.hs
+        utils/
+        compiled/
+    bots/
+      bots.json
+      fetch-metrics.hs
+      publish-report.hs
+    routines/daily-report/
+      routine.json
+      instructions.toml
+      lab/
+        experiment.hs
+        candidate.hs
+        benchmark.hs
+        examples.jsonl
+        results.json
+    compiled/
+  data/
+    state/
+      stem.json
+      limbic.json
+      cortex.json
+      bots/jobs.json
+    inbox/
+    stream/
+    archive/</pre><p>Automaton state is stored at brain/automatas/&lt;name&gt;/&lt;name&gt;.state.json as {&quot;state&quot;: {&quot;memory&quot;: …, &quot;activity&quot;: …}}. This matches poc-automata.</p><details><summary>manifest.yaml</summary><pre><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Athena</span>
+<span class="nt">role</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Marketing analyst</span>
+<span class="nt">runtime</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">pulse_bpm</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">60</span>
+<span class="w">  </span><span class="nt">meditation_bph</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">3</span>
+<span class="nt">permissions</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">read_metrics</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">allow</span>
+<span class="w">  </span><span class="nt">publish_report</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">approval</span>
+<span class="w">  </span><span class="nt">modify_manifest</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">deny</span></pre></details><details><summary>brain/prompts/limbic.toml</summary><pre><span class="k">[system]</span>
+<span class="n">prompt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"""</span>
+<span class="s2">Evaluate the request against the manifest,</span>
+<span class="s2">narrative, anticipation and stream.</span>
+<span class="s2">Spawn Cortex when investigation is required.</span>
+<span class="s2">"""</span>
+<span class="k">[output]</span>
+<span class="n">decisions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"ignore"</span><span class="p">,</span><span class="w"> </span><span class="s2">"respond"</span><span class="p">,</span><span class="w"> </span><span class="s2">"defer"</span><span class="p">,</span><span class="w"> </span><span class="s2">"spawn"</span><span class="p">]</span></pre></details><details><summary>brain/prompts/cortex.toml</summary><pre><span class="k">[system]</span>
+<span class="n">prompt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"""</span>
+<span class="s2">Derive intent from the proposal.</span>
+<span class="s2">Align with the manifest before execution.</span>
+<span class="s2">Return a result or a new proposal.</span>
+<span class="s2">"""</span></pre></details><details><summary>brain/routines/daily-report/routine.json</summary><pre><span class="p">{</span>
+<span class="w">  </span><span class="nt">"intent"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Prepare daily report"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"stage"</span><span class="p">:</span><span class="w"> </span><span class="s2">"experimentation"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"run"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"experiment"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"lab"</span><span class="p">:</span><span class="w"> </span><span class="s2">"lab/"</span><span class="p">}}</span>
+<span class="p">}</span></pre></details><details><summary>data/state/cortex.json</summary><pre><span class="p">{</span>
+<span class="w">  </span><span class="nt">"phase"</span><span class="p">:</span><span class="w"> </span><span class="s2">"execution"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"intent"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Prepare daily report"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"routine"</span><span class="p">:</span><span class="w"> </span><span class="s2">"daily-report"</span>
+<span class="p">}</span></pre></details><details><summary>brain/memory/narrative.wiki.html</summary><pre><span class="p">&lt;</span><span class="nt">article</span> <span class="na">id</span><span class="o">=</span><span class="s">"daily-report"</span><span class="p">&gt;</span>
+  <span class="p">&lt;</span><span class="nt">section</span> <span class="na">id</span><span class="o">=</span><span class="s">"knowledge"</span><span class="p">&gt;</span>ROAS = revenue / spend.<span class="p">&lt;/</span><span class="nt">section</span><span class="p">&gt;</span>
+  <span class="p">&lt;</span><span class="nt">section</span> <span class="na">id</span><span class="o">=</span><span class="s">"experience"</span><span class="p">&gt;</span>Revenue arrived late.<span class="p">&lt;/</span><span class="nt">section</span><span class="p">&gt;</span>
+  <span class="p">&lt;</span><span class="nt">section</span> <span class="na">id</span><span class="o">=</span><span class="s">"strategy"</span><span class="p">&gt;</span>Check attribution time.<span class="p">&lt;/</span><span class="nt">section</span><span class="p">&gt;</span>
+<span class="p">&lt;/</span><span class="nt">article</span><span class="p">&gt;</span></pre></details><details><summary>brain/memory/anticipation.wiki.html</summary><pre><span class="p">&lt;</span><span class="nt">article</span> <span class="na">id</span><span class="o">=</span><span class="s">"daily-report"</span><span class="p">&gt;</span>
+  <span class="p">&lt;</span><span class="nt">section</span> <span class="na">data-kind</span><span class="o">=</span><span class="s">"hypothesis"</span> <span class="na">data-state</span><span class="o">=</span><span class="s">"pending"</span><span class="p">&gt;</span>
+    The next import will revise revenue.
+  <span class="p">&lt;/</span><span class="nt">section</span><span class="p">&gt;</span>
+  <span class="p">&lt;</span><span class="nt">section</span> <span class="na">data-kind</span><span class="o">=</span><span class="s">"question"</span><span class="p">&gt;</span>
+    When does attribution close?
+  <span class="p">&lt;/</span><span class="nt">section</span><span class="p">&gt;</span>
+<span class="p">&lt;/</span><span class="nt">article</span><span class="p">&gt;</span></pre></details></body></html>
